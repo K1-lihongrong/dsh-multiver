@@ -9,7 +9,7 @@
   - 进入：`--safe-mode` 手动进入；连续 3 次非正常退出后第 4 次自动进入；主界面 30 秒未完成 `app_ready` 握手时自动打开（不关闭主窗口）；`config.json` 损坏回退默认时进入。
   - 窗口：独立窗口、原生标题栏、760×620、可缩放；加载随 exe 打包的静态页（不加载 Vue、不启动 dsh、不发网络请求）；独立 WebView2 数据目录 `<数据根>/state/safe-mode-webview`（创建失败退回 `%TEMP%`）；界面 5 语，跟随系统语言。
   - 内容：进入原因、环境信息（程序路径 / 数据根 / 日志目录 / 已安装版本 / 实例数 / 系统 / 磁盘剩余 / WebView2 状态 / 连续失败次数）、最近错误（`logs/app.log` 尾部，token / sk- / Cookie 已脱敏）、修复动作、重装指引。
-  - 修复动作（全部二次确认，写入 `<数据根>/state/safe-repair.json`，在下次启动最前面执行；破坏性动作不直接删除，清理目录移入 `<数据根>/trash/safe-reset-<时间戳>/`，重置配置备份到 `backup/`）：导出脱敏诊断包（`<程序目录>/backup/diagnostics-<时间戳>.zip`）、重置配置（备份到 `backup/` 后写回默认；`versions/`、`homes/` 保留）、重置 WebView2 数据（主窗口与内嵌窗口，含主题 / 语言偏好）、初始化工作环境（`versions/` `home/` `homes/` `store/` `cache/` `state/` `webview/` `logs/` 与 `config.json` 移入 trash 并重建；`assets/`、未知文件、exe 保留）、卸载重装指引。
+  - 修复动作（全部二次确认，写入 `<数据根>/state/safe-repair.json`，在下次启动最前面执行；破坏性动作不直接删除，清理目录移入 `<数据根>/trash/safe-reset-<时间戳>/`，重置配置备份到 `backup/`）：导出脱敏诊断包（`<程序目录>/backup/diagnostics-<时间戳>.zip`）、重置配置（备份到 `backup/` 后写回默认；`versions/`、`homes/` 保留）、重置 WebView2 数据（主窗口与内嵌窗口，含主题 / 语言偏好）、初始化工作环境（`versions/` `home/` `homes/` `store/` `cache/` `state/` `webview/` `logs/` 与 `config.json` 移入 trash 并重建；`assets/`、未知文件、exe 保留）、卸载重装指引（含下载页链接与部署步骤：放到普通可写目录、替换 exe、修复/重装 WebView2 的入口）。
   - 退出：「继续正常启动」清空失败计数、重建 / 聚焦主窗口并关闭安全模式窗口；直接关闭安全模式窗口也可，没有主窗口时进程干净退出。
   - 安全约束：不自动删数据、不修改 ACL、不删除 exe；不碰官方 `~/.dsh`、`assets/` 与数据根下的未知文件。
 - **窄窗标题栏（GAP-023）**：顶栏保持单行，三键用 `margin-left:auto` + `flex:0 0 auto` 固定在右上角，不再被根目录行挤到第二行；根目录行可收缩，窗口窄于 720px 时自动隐藏，品牌标题省略。三键顺序、图标与行为不变。

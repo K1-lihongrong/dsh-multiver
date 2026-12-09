@@ -71,7 +71,12 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.danger { border-color: var(--danger); color: var(--danger); background: transparent; }
 button:disabled { opacity: .5; cursor: default; }
 .result { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--panel-2); color: var(--text-2); white-space: pre-wrap; }
-.reinstall { color: var(--text-2); margin-top: 6px; }
+.reinstall { color: var(--text-2); margin-top: 6px; white-space: pre-wrap; }
+.urls { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.urls code {
+  font: 11.5px/1.5 ui-monospace, Consolas, "Courier New", monospace;
+  background: var(--panel-2); padding: 2px 6px; border-radius: 4px; word-break: break-all;
+}
 .overlay {
   position: fixed; inset: 0; background: rgba(0, 0, 0, .45);
   display: flex; align-items: center; justify-content: center; padding: 24px;

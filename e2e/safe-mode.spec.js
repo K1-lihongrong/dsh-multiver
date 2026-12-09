@@ -101,6 +101,30 @@ test("初始化工作环境确认后写入修复意图", async ({ page }) => {
   expect(calls[0]).toEqual({ action: "init_workspace" });
 });
 
+test("重装指引提供下载链接、部署步骤与打开按钮", async ({ page }) => {
+  const opened = [];
+  await page.exposeFunction("__recordOpen", (args) => opened.push(args));
+  await mockTauri(page, {
+    extra: {
+      safe_mode_info: { manual: true, config_broken: false, reason: "手动进入（--safe-mode）", diag: DIAG },
+      open_url: "(args) => { window.__recordOpen(args); return Promise.resolve(null); }",
+    },
+  });
+  await page.goto("/safe-mode.html");
+
+  // 兜底文案必须提醒重新下载，并给出下载地址与部署步骤
+  await expect(page.locator(".reinstall")).toContainText("重新下载");
+  await expect(page.locator(".reinstall")).toContainText("普通可写目录");
+  await expect(page.locator(".urls")).toContainText("github.com/K1-lihongrong/dsh-multiver/releases");
+  await expect(page.locator(".urls")).toContainText("developer.microsoft.com/microsoft-edge/webview2");
+
+  await page.locator("#btn-download-program").click();
+  await page.locator("#btn-download-webview").click();
+  await expect.poll(() => opened.length).toBe(2);
+  const flat = JSON.stringify(opened);
+  expect(flat).toContain("github.com/K1-lihongrong/dsh-multiver/releases");
+  expect(flat).toContain("webview2");
+});
 test.describe("英文界面", () => {
   test.use({ locale: "en-US" });
   test("按系统语言渲染英文", async ({ page }) => {
