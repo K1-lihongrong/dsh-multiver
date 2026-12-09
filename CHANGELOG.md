@@ -18,6 +18,7 @@
 - v0.4.0 规划与发布检查单撤回本地归档；新增 GAP-023（窄窗标题栏三键换行，排期 v0.4.1）。
 - 新增 GAP-024 与 v0.4.1 安全模式规划：启动失败兜底界面、诊断导出、配置/缓存重置、工作环境初始化与重装指引；交互设计新增 §2.15。
 - 插件面向社区收录：根 README 新增 `dsh-multiver-bridge` 说明；插件 README 补作者/发布者身份与 Release 链接；`package.json` 补 `author` / `keywords`。
+- 新增 GAP-025：复用官方 DSH_HOME 时的跨版本 storage schema 互踩、内嵌窗口读不到 desktop profile 插件、`pnpm store prune` 每次启动重跑、旧布局 webview 永久占用；给出 home 层补丁分流 storages 与 web profile 插件迁移两条已核实的规避路径。
 
 ### 插件
 
