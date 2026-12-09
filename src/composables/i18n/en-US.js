@@ -281,6 +281,7 @@ export default {
     "dsplugins.loading": "Loading…",
     "dsplugins.noProfile": "No profile directory yet (boot this version in dsh first).",
     "dsplugins.profile": "Profile",
+    "dsplugins.profileDesktopHint": "Desktop app only — not manageable via CLI",
     "dsplugins.addPlaceholder": "npm package, e.g. @scope/pkg",
     "dsplugins.add": "Install",
     "dsplugins.remove": "Remove",

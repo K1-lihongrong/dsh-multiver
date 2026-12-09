@@ -281,6 +281,7 @@ export default {
     "dsplugins.loading": "加载中…",
     "dsplugins.noProfile": "该版本还没有 profile 目录（先在 dsh 里启动一次）。",
     "dsplugins.profile": "Profile",
+    "dsplugins.profileDesktopHint": "桌面端专用，CLI 不可管理",
     "dsplugins.addPlaceholder": "npm 包名，如 @scope/pkg",
     "dsplugins.add": "安装",
     "dsplugins.remove": "卸载",

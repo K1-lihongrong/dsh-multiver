@@ -117,6 +117,49 @@ test("点「插件」→ 展开面板（列 profile 与插件 + 官方语义标�
   await expect(page.locator(".dp-badge-official")).toHaveCount(0);
 });
 
+// GAP-025 / H-5：list_profiles 按名字排序（desktop 在 web 前），但 desktop profile 由
+// Electron 桌面端独占，dsh CLI 会以 "managed exclusively by the Electron application" 拒绝；
+// 面板默认应选 web，并在 desktop 上标注「桌面端专用，CLI 不可管理」。
+test("默认选中 web profile（desktop 由桌面端独占，CLI 不可管理）", async ({ page }) => {
+  const desktopProfile = { name: "desktop", path: "D:/dsh/profiles/desktop", plugins: [] };
+  const webProfile = { name: "web", path: "D:/dsh/profiles/web", plugins: PROFILE.plugins };
+  await mockTauri(page, {
+    installed: [makeVersion("0.2.0-rc.1", { isolated: true })],
+    extra: {
+      // 与后端一致：按名字排序，desktop 在前
+      ds_list_plugins: { dsh_home: "D:/dsh", home_kind: "shared", profiles: [desktopProfile, webProfile] },
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "插件", exact: true }).click();
+  const select = page.locator(".dp-toolbar .dp-select");
+  await expect(select).toHaveValue("web");
+  // desktop 选项带「CLI 不可管理」标注，web 不加
+  await expect(select.locator("option[value='desktop']")).toContainText("CLI 不可管理");
+  await expect(select.locator("option[value='web']")).toHaveText("web");
+  // 切到 desktop 时下拉仍显示标注
+  await select.selectOption("desktop");
+  await expect(select).toHaveValue("desktop");
+  await expect(select).toHaveAttribute("title", /CLI 不可管理/);
+});
+
+test("只有 desktop profile 时标签标注 CLI 不可管理", async ({ page }) => {
+  await mockTauri(page, {
+    installed: [makeVersion("0.2.0-rc.1", { isolated: true })],
+    extra: {
+      ds_list_plugins: {
+        dsh_home: "D:/dsh",
+        home_kind: "shared",
+        profiles: [{ name: "desktop", path: "D:/dsh/profiles/desktop", plugins: [] }],
+      },
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "插件", exact: true }).click();
+  await expect(page.locator(".dp-profile-tag")).toContainText("desktop");
+  await expect(page.locator(".dp-profile-tag")).toContainText("CLI 不可管理");
+});
+
 test("无 profile 时显示提示", async ({ page }) => {
   await mockTauri(page, {
     installed: [makeVersion("0.2.0-rc.1", { isolated: true })],

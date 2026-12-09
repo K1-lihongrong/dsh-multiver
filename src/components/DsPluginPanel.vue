@@ -35,6 +35,22 @@ function setBusy(v) { busy.value = v; }
 const activeProfile = ref("");
 const installing = ref(false);
 
+// GAP-025 / H-5：list_profiles 按名字排序，desktop 排在 web 前；但 desktop profile 由
+// Electron 桌面端独占，dsh CLI 会以 "managed exclusively by the Electron application" 拒绝。
+// multiver 通过 dsh CLI 管插件，所以默认选 web；desktop 在下拉/标签里标注「CLI 不可管理」。
+const WEB_PROFILE = "web";
+const DESKTOP_PROFILE = "desktop";
+
+/// 默认 profile：优先 web（dsh CLI 可管理），没有 web 时退回第一个。
+function pickDefaultProfile(list) {
+  return list.find((p) => p.name === WEB_PROFILE)?.name || list[0]?.name || "";
+}
+
+/// profile 显示名：desktop 追加「桌面端专用，CLI 不可管理」提示。
+function profileLabel(name) {
+  return name === DESKTOP_PROFILE ? `${name} · ${t("dsplugins.profileDesktopHint")}` : name;
+}
+
 // B1-04/B1-08：进度输出（实时行）、初始化（B1-07）
 const { logLines, showLog } = useDsPluginLog();
 const initName = ref("web");
@@ -93,7 +109,7 @@ async function load() {
     dshHome.value = res?.dsh_home || "";
     homeKind.value = res?.home_kind || "shared";
     if (!activeProfile.value && profiles.value.length) {
-      activeProfile.value = profiles.value[0].name;
+      activeProfile.value = pickDefaultProfile(profiles.value);
     }
     await refreshInfo();
   } catch (e) {
@@ -247,10 +263,16 @@ onUnmounted(() => {
     <template v-else>
       <!-- profile 切换（多个时） + 标签切换 + 操作 -->
       <div class="dp-toolbar">
-        <select v-if="profiles.length > 1" class="dp-select" :value="activeProfile" @change="activeProfile = $event.target.value">
-          <option v-for="p in profiles" :key="p.name" :value="p.name">{{ p.name }}</option>
+        <select
+          v-if="profiles.length > 1"
+          class="dp-select"
+          :value="activeProfile"
+          :title="activeProfile === DESKTOP_PROFILE ? t('dsplugins.profileDesktopHint') : ''"
+          @change="activeProfile = $event.target.value"
+        >
+          <option v-for="p in profiles" :key="p.name" :value="p.name">{{ profileLabel(p.name) }}</option>
         </select>
-        <span v-else class="dp-profile-tag">{{ activeProfile }}</span>
+        <span v-else class="dp-profile-tag">{{ profileLabel(activeProfile) }}</span>
 
         <!-- 视图切换：与右侧操作按钮在视觉上分开（连体分段控件 vs 独立按钮） -->
         <div class="dp-segmented" role="tablist">

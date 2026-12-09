@@ -281,6 +281,7 @@ export default {
     "dsplugins.loading": "로딩 중…",
     "dsplugins.noProfile": "이 버전에는 아직 profile 디렉터리가 없습니다(dsh에서 먼저 한 번 시작하세요).",
     "dsplugins.profile": "Profile",
+    "dsplugins.profileDesktopHint": "데스크톱 앱 전용, CLI에서 관리할 수 없음",
     "dsplugins.addPlaceholder": "npm 패키지명, 예: @scope/pkg",
     "dsplugins.add": "설치",
     "dsplugins.remove": "제거",

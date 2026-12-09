@@ -281,6 +281,7 @@ export default {
     "dsplugins.loading": "読み込み中…",
     "dsplugins.noProfile": "このバージョンには profile ディレクトリがありません（先に dsh で起動してください）。",
     "dsplugins.profile": "Profile",
+    "dsplugins.profileDesktopHint": "デスクトップアプリ専用、CLI では管理できません",
     "dsplugins.addPlaceholder": "npm パッケージ名（例: @scope/pkg）",
     "dsplugins.add": "インストール",
     "dsplugins.remove": "削除",
