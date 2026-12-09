@@ -37,9 +37,15 @@ pub(crate) fn set_root(
         ),
         None => None,
     };
-    cfg.save(&mdir).map_err(|e| e.to_string())?;
+    // v0.4.1 F-3：与 CLI 的 cmd_set_root 对齐——先建目录、确认可写，再落盘配置。
+    // 旧顺序先 save 后 ensure：目标目录建不出来时配置已指向坏根，
+    // GUI 与 CLI 行为不一致（CLI 是先校验后保存）。
     let dirs = Dirs::new(cfg.resolve_root(&mdir));
-    dirs.ensure().map_err(|e| e.to_string())?;
+    dirs.ensure()
+        .map_err(|e| format!("无法创建目录 {}：{}", dirs.root.display(), e))?;
+    crate::placement::probe_writable(&dirs.root)
+        .map_err(|e| format!("目录不可写 {}：{}", dirs.root.display(), e))?;
+    cfg.save(&mdir).map_err(|e| e.to_string())?;
     ctx.set_dirs(dirs.clone());
     // 根目录变了，重生成转发脚本（含新的 DSH_HOME）
     crate::paths::regenerate_forward_script(&mdir, &cfg);
