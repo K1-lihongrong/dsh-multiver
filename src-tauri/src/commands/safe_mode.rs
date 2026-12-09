@@ -46,6 +46,15 @@ pub(crate) fn safe_mode_app_ready(
     app: tauri::AppHandle,
     ctx: tauri::State<'_, crate::AppCtx>,
 ) -> Result<(), String> {
+    // 验收调试开关：DSH_MULTIVER_BLOCK_APP_READY=1 时忽略前端握手，
+    // 用于验证「白屏看门狗」确实会在超时后打开安全模式窗口（路线图 §10.6.6）。
+    if std::env::var("DSH_MULTIVER_BLOCK_APP_READY")
+        .ok()
+        .as_deref()
+        == Some("1")
+    {
+        return Ok(());
+    }
     ctx.safe_mode().mark_app_ready();
     crate::safe_mode::state::mark_ready(&root_of(&ctx));
     use tauri::Emitter;

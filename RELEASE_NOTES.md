@@ -37,6 +37,8 @@
 - `pnpm build` 通过。
 - Windows 实机冒烟（debug + release 打包产物）：主窗口正常启动；`--safe-mode` 打开独立安全模式窗口；独立 WebView2 数据目录已创建；release exe 10.85 MB（预算 ≤ 12 MB）。
 - 修复意图实机验证：写入 `reset_webview` 意图后重启，`webview/` 与主窗口 WebView2 数据被移入 `trash/safe-reset-<时间戳>/`，意图文件被消费。
+- 启动守卫实机验证：连续 3 次非正常退出后自动进入安全模式；`config.json` 损坏时自动进入安全模式，且原文件保留为 `config.json.broken-<时间戳>`。
+- 白屏看门狗实机验证：用调试开关 `DSH_MULTIVER_BLOCK_APP_READY=1` 阻断前端握手、`DSH_MULTIVER_APP_READY_TIMEOUT_SECS=4` 缩短超时，4 秒后安全模式窗口打开且主窗口未被关闭，`logs/app.log` 记录「主界面 4 秒内未就绪（白屏看门狗）」。
 
 ## 运行位置
 
