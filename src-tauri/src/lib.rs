@@ -19,6 +19,7 @@ mod logging;
 mod maintenance;
 mod net;
 mod paths;
+mod placement;
 mod plugin_failure;
 mod ports;
 #[cfg(unix)]
@@ -285,6 +286,29 @@ pub fn run() {
             cli::setup_console();
             eprintln!("参数错误：{}", msg);
             eprintln!("用 --help 查看用法");
+            std::process::exit(1);
+        }
+    }
+
+    // v0.4.1 F-1（GAP-021）：程序目录不可写时，WebView2 初始化会直接失败
+    // （0x800700AA / 0x8000FFFF），用户只看到窗口不出现。必须在 Tauri / WebView2
+    // 初始化之前探测；失败时用原生对话框说明原因与正确放置位置，然后干净退出。
+    // 仅 GUI 路径执行：CLI 不需要 WebView2，错误由控制台输出。
+    {
+        let mdir = manager_dir_plain();
+        if let Err(reason) = placement::probe_writable(&mdir) {
+            let root = Config::load(&mdir).resolve_root(&mdir);
+            logging::log_app_error(
+                &root,
+                "startup",
+                &format!("程序目录不可写：{}：{}", mdir.display(), reason),
+            );
+            placement::show_blocking_hint(&placement::hint_text(
+                &mdir,
+                &root.join("logs"),
+                &reason,
+                placement::ui_is_chinese(),
+            ));
             std::process::exit(1);
         }
     }
