@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "safe-mode",
+  "description": "Capability for the safe mode fallback window (v0.4.1)",
+  "windows": [
+    "safe-mode"
+  ],
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "core:window:allow-close"
+  ]
+}

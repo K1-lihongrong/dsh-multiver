@@ -175,12 +175,22 @@ impl Config {
     ///   `config.json.broken-<时间戳>` 保留现场，返回默认配置
     ///
     /// 设计依据见 `docs/交互设计约定.md` §2.5。技术债 D18。
+    // 单元测试直接验证这条「损坏留痕」路径；生产启动路径改用带标志的变体。
+    #[allow(dead_code)]
     pub fn load_checked(manager_dir: &Path) -> Self {
+        Self::load_checked_with_flag(manager_dir).0
+    }
+
+    /// 同 [`Config::load_checked`]，额外返回「本次是否发生损坏回退」。
+    ///
+    /// v0.4.1 S-1：启动路径用它决定是否直接进入安全模式（GAP-024），
+    /// 让用户知道「配置已损坏、已备份并回退默认」，而不是只写一行日志。
+    pub fn load_checked_with_flag(manager_dir: &Path) -> (Self, bool) {
         let path = manager_dir.join(Self::FILE_NAME);
         let text = match SystemFs.read_to_string(&path) {
             Ok(t) => t,
             // 文件不存在或读不了：首次启动的正常路径，不告警
-            Err(_) => return Config::default(),
+            Err(_) => return (Config::default(), false),
         };
         match serde_json::from_str::<Config>(&text) {
             Ok(mut cfg) => {
@@ -244,7 +254,7 @@ impl Config {
                         }
                     }
                 }
-                cfg
+                (cfg, false)
             }
             Err(e) => {
                 // 配置损坏：留痕 + 保留现场 + 回退默认
@@ -258,7 +268,7 @@ impl Config {
                     msg.push_str("；但原文件重命名失败，未保留现场");
                 }
                 crate::logging::write_line(&manager_dir.join("logs"), "app.log", &msg);
-                Config::default()
+                (Config::default(), true)
             }
         }
     }

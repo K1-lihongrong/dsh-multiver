@@ -25,6 +25,7 @@ mod ports;
 #[cfg(unix)]
 mod procreg;
 mod runtime;
+mod safe_mode;
 mod shared_home;
 mod sizecache;
 mod staged;
@@ -115,10 +116,23 @@ pub(crate) struct AppCtx {
     scan_cancel: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     jobs: jobs::JobRegistry,
+    /// v0.4.1 S-1：安全模式状态（active / 原因 / app_ready 看门狗）。
+    safe_mode: crate::safe_mode::SafeModeCtx,
 }
 
 impl AppCtx {
+    // 单元测试与集成测试用；生产启动路径调用 with_safe_mode。
+    #[allow(dead_code)]
     pub(crate) fn new(manager_dir: PathBuf, dirs: Dirs) -> Self {
+        Self::with_safe_mode(manager_dir, dirs, crate::safe_mode::SafeModeCtx::default())
+    }
+
+    /// 带安全模式状态创建（v0.4.1 S-1）。
+    pub(crate) fn with_safe_mode(
+        manager_dir: PathBuf,
+        dirs: Dirs,
+        safe_mode: crate::safe_mode::SafeModeCtx,
+    ) -> Self {
         Self {
             manager_dir,
             procs: Arc::new(Mutex::new(HashMap::new())),
@@ -131,7 +145,12 @@ impl AppCtx {
             scan_cancel: Arc::new(AtomicBool::new(false)),
             generation: Arc::new(AtomicU64::new(1)),
             jobs: jobs::JobRegistry::default(),
+            safe_mode,
         }
+    }
+
+    pub(crate) fn safe_mode(&self) -> &crate::safe_mode::SafeModeCtx {
+        &self.safe_mode
     }
 
     pub(crate) fn manager_dir(&self) -> &PathBuf {
@@ -258,14 +277,25 @@ pub fn run() {
     // 进程启动计时起点（v0.2.13 启动耗时打点）
     PROC_START.set(std::time::Instant::now()).ok();
 
-    // 配置损坏检测（D18）：CLI 与 GUI 分流之前统一执行一次。
-    // 副作用：config.json 解析失败时写 app.log 警告 + 重命名为 config.json.broken-<ts>。
-    // 返回值丢弃——后续所有读取仍走纯读取的 Config::load（此时文件已被重命名，会返回默认值）。
-    // 设计依据：docs/交互设计约定.md §2.5。
+    // v0.4.1 S-4：安全模式修复意图必须在配置加载与 staged 更新之前执行。
+    // 此时上一进程的 WebView2 数据、日志与 config.json 锁都已释放。
     {
         let mdir = manager_dir_plain();
-        let _ = Config::load_checked(&mdir);
+        if let Some(msg) = safe_mode::repair::apply_pending(&mdir) {
+            let root = Config::load(&mdir).resolve_root(&mdir);
+            logging::log_app_error(&root, "safe-repair", &msg);
+            eprintln!("[dsh-multiver] 安全模式修复：{msg}");
+        }
     }
+
+    // 配置损坏检测（D18）：CLI 与 GUI 分流之前统一执行一次。
+    // 副作用：config.json 解析失败时写 app.log 警告 + 重命名为 config.json.broken-<ts>。
+    // v0.4.1 S-1：同时拿到「本次是否发生损坏回退」，用于决定是否进入安全模式。
+    // 设计依据：docs/交互设计约定.md §2.5。
+    let (cfg_checked, config_broken) = {
+        let mdir = manager_dir_plain();
+        Config::load_checked_with_flag(&mdir)
+    };
 
     // ── 无头 CLI 模式 ──
     // 带任一 CLI 参数则不初始化 GUI，执行后按退出码退出。
@@ -313,11 +343,34 @@ pub fn run() {
         }
     }
 
+    // ── v0.4.1 安全模式判定（S-1，GAP-024）──
+    // 放在 CLI 分流之后：CLI 启动不计入失败次数，也不需要安全模式。
+    let mdir = manager_dir_plain();
+    let root = cfg_checked.resolve_root(&mdir);
+    let args_all: Vec<String> = std::env::args().collect();
+    let manual_safe = window::parse_safe_mode(&args_all);
+    let (startup_failures, auto_failures) = safe_mode::state::begin(&root);
+    let mut safe_reason: Option<String> = None;
+    if manual_safe {
+        safe_reason = Some("手动进入（--safe-mode）".to_string());
+    } else if config_broken {
+        safe_reason = Some("配置文件损坏，已备份并回退默认配置".to_string());
+    } else if auto_failures {
+        safe_reason = Some(format!("连续 {startup_failures} 次非正常退出"));
+    }
+    let safe_active = safe_reason.is_some();
+    if safe_active {
+        let reason = safe_reason.clone().unwrap_or_default();
+        logging::log_app_error(&root, "startup", &format!("进入安全模式：{reason}"));
+        eprintln!("[dsh-multiver] 进入安全模式：{reason}");
+    }
+
     // 暂存更新（staged update）：内嵌窗口里更新的 exe 已下载并校验。
+    // 安全模式下跳过：用户需要的是修复入口，不是自动换一个 exe。
     // 在此刻（GUI 尚未初始化）完成替换最安全——重命名 + 放入，无需等待进程退出。
     // 替换成功后必须立即安排重启，否则当前进程仍以旧代码运行，用户会误以为
     // 更新失败、打开还是旧版，要手动开第二次才会生效。
-    {
+    if !safe_active {
         let mdir = manager_dir_plain();
         let root = Config::load(&mdir).resolve_root(&mdir);
         let had_pending = staged::load_pending(&root).is_some();
@@ -363,10 +416,13 @@ pub fn run() {
         std::process::exit(0);
     }
 
-    let mdir = manager_dir_plain();
     let cfg = Config::load(&mdir);
     let dirs = Dirs::new(cfg.resolve_root(&mdir));
-    let ctx = AppCtx::new(mdir, dirs);
+    let ctx = AppCtx::with_safe_mode(
+        mdir.clone(),
+        dirs,
+        safe_mode::SafeModeCtx::new(safe_active, manual_safe, safe_reason.clone(), config_broken),
+    );
 
     // v0.2.14：启动模式必须在窗口/前端创建**之前**记录。
     // Tauri 在 setup 前就建了主窗口、前端可能早于 setup 完成 onMounted，
@@ -449,6 +505,15 @@ pub fn run() {
                         .kind(MessageDialogKind::Warning)
                         .buttons(MessageDialogButtons::OkCustom("知道了".to_string()))
                         .show(|_| {});
+                    return;
+                }
+
+                // v0.4.1 S-1：第二实例带 --safe-mode → 在当前进程打开安全模式窗口，
+                // 不转发成普通启动（已有实例可能正处在白屏/故障状态）。
+                if window::parse_safe_mode(&args) {
+                    if let Err(e) = crate::safe_mode::window::open(app) {
+                        log_app("single-instance", &format!("打开安全模式窗口失败：{e}"));
+                    }
                     return;
                 }
 
@@ -598,12 +663,48 @@ pub fn run() {
         .invoke_handler(specta_builder.invoke_handler())
         .setup(move |app| {
             use tauri::Manager;
-            // 窗口就绪打点：进程启动 → 此处（含 WebView2 初始化 + 窗口创建）
+            let safe = ctx_setup.safe_mode().active();
+
+            // v0.4.1：窗口改为程序化创建（tauri.conf.json 主窗口 create:false）。
+            // 安全模式不创建主窗口，先开独立兜底窗口；正常模式按配置创建主窗口。
+            if safe {
+                if let Err(e) = safe_mode::window::open(app.handle()) {
+                    let root = ctx_setup.dirs_snapshot().root;
+                    logging::log_app_error(
+                        &root,
+                        "safe-mode",
+                        &format!("安全模式窗口创建失败：{e}"),
+                    );
+                    placement::show_blocking_hint(&format!(
+                        "安全模式窗口也无法创建，通常是 WebView2 运行时损坏。\n\n{e}\n\n请先修复或重装 Microsoft Edge WebView2 运行时，再重新打开本程序。\n\n数据与日志目录：\n  {}\n",
+                        root.display()
+                    ));
+                    std::process::exit(1);
+                }
+            } else if let Err(e) = window::create_main_window(app.handle()) {
+                let root = ctx_setup.dirs_snapshot().root;
+                logging::log_app_error(&root, "startup", &format!("主窗口创建失败：{e}"));
+                placement::show_blocking_hint(&format!(
+                    "主窗口无法创建（WebView2 初始化失败）。\n\n{e}\n\n可尝试：检查 Microsoft Edge WebView2 运行时是否安装；把程序移到普通可写目录后重试。\n\n日志目录：\n  {}\n",
+                    root.join("logs").display()
+                ));
+                std::process::exit(1);
+            }
+
+            // 窗口就绪打点：进程启动 → 窗口创建完成
             if let Some(t) = PROC_START.get() {
                 WIN_READY_MS.set(t.elapsed().as_millis()).ok();
             }
             // 注册各 AUMID 的任务栏图标（IconUri）。进程级 AUMID 已在 run() 开头设过。
             window::register_aumid_icons();
+
+            // 安全模式：不启动自动维护 / 更新检查 / 插件扫描，不打开任何 dsh 窗口。
+            if safe {
+                return Ok(());
+            }
+
+            // 白屏看门狗：30 秒内前端未握手 app_ready 时打开安全模式窗口（不杀主窗口）。
+            safe_mode::window::spawn_ready_watchdog(app.handle().clone(), ctx_setup.clone());
 
             // ── topbar 事件通道（A1，v0.3.7）────────────────────────────
             // 背景：内嵌 dsh 窗口是 remote 上下文（http://127.0.0.1:*），应用自有命令
@@ -751,7 +852,13 @@ pub fn run() {
                         );
                     }
 
-                    // 2) store prune：距上次 >= 7 天才跑，且延迟 30 秒错开启动 IO
+                    // 2) store prune：距上次 >= 7 天才跑。
+                    //
+                    // v0.4.1 H-4（GAP-025）：先写「尝试时间戳」并落盘，再延迟执行。
+                    // 旧逻辑只在成功后写时间戳：用户每次都在 30 秒内关窗口时永远不成功，
+                    // 下次启动又重跑全量 prune（实测 2 GB / 9 万文件），磁盘 IO 反复被打满。
+                    // 现在失败也算一次尝试，等下一个 7 天窗口重试。
+                    // 延迟从 30 秒改为 180 秒：错开 dsh 启动与插件安装的 IO 高峰。
                     let due = match cfg.maintenance.last_prune_at {
                         Some(t) => {
                             maintenance::now_secs().saturating_sub(t)
@@ -760,18 +867,20 @@ pub fn run() {
                         None => true,
                     };
                     if due {
-                        std::thread::sleep(std::time::Duration::from_secs(30));
+                        cfg.maintenance.last_prune_at = Some(maintenance::now_secs());
+                        let _ = cfg.save(&mdir);
+                        std::thread::sleep(std::time::Duration::from_secs(180));
                         match maintenance::run_store_prune(&dirs.store, &dirs.cache, &dirs.state) {
                             Ok(()) => {
-                                let mut c2 = Config::load(&mdir);
-                                c2.maintenance.last_prune_at = Some(maintenance::now_secs());
-                                let _ = c2.save(&mdir);
                                 logging::log_maintenance(&root, "store prune 完成");
                             }
                             Err(e) => {
                                 logging::log_maintenance(
                                     &root,
-                                    &format!("store prune 失败（下次重试）: {}", e),
+                                    &format!(
+                                        "store prune 失败（已记录尝试时间，7 天后重试）: {}",
+                                        e
+                                    ),
                                 );
                             }
                         }
@@ -798,6 +907,11 @@ pub fn run() {
                     launcher::kill_tree(&mut entry.child);
                 }
                 map.clear();
+
+                // v0.4.1 S-1：正常退出（含关闭安全模式窗口）标记干净退出并清零失败计数。
+                let mdir = manager_dir(_app);
+                let root = Config::load(&mdir).resolve_root(&mdir);
+                safe_mode::state::mark_clean_exit(&root);
             }
         });
 }

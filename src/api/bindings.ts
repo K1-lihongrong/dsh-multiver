@@ -199,6 +199,19 @@ export const commands = {
 	 *  force=true 跳过 30 分钟节流窗口（用户手动点刷新）。
 	 */
 	ds_plugin_catalog_check: (force: boolean | null) => typedError<CheckResult_Serialize, string>(__TAURI_INVOKE("ds_plugin_catalog_check", { force })),
+	safe_mode_info: () => __TAURI_INVOKE<SafeModeInfo_Serialize>("safe_mode_info"),
+	/**  首屏就绪握手（主界面 main.js 挂载后调用）：清零失败计数、通知安全模式窗口主界面已恢复。 */
+	safe_mode_app_ready: () => typedError<null, string>(__TAURI_INVOKE("safe_mode_app_ready")),
+	/**  重新采集诊断信息（「刷新」按钮）。 */
+	safe_mode_diagnostics: () => __TAURI_INVOKE<Diagnostics_Serialize>("safe_mode_diagnostics"),
+	/**  导出脱敏诊断包，返回 zip 路径。 */
+	safe_mode_export: () => typedError<string, string>(__TAURI_INVOKE("safe_mode_export")),
+	/**  记录修复意图；真正执行在下一次启动最前面。 */
+	safe_mode_repair: (action: string) => typedError<string, string>(__TAURI_INVOKE("safe_mode_repair", { action })),
+	/**  「继续正常启动」：清空失败计数、创建/显示主窗口、关闭安全模式窗口。 */
+	safe_mode_continue: () => typedError<string, string>(__TAURI_INVOKE("safe_mode_continue")),
+	/**  打开日志 / 数据根 / 诊断包目录。 */
+	safe_mode_open_path: (kind: string) => typedError<null, string>(__TAURI_INVOKE("safe_mode_open_path", { kind })),
 };
 
 /* Types */
@@ -392,6 +405,72 @@ export type CheckResult_Serialize = {
 	updated: boolean,
 	/**  检查失败的原因（网络、解析、写入）。成功或跳过时为 None。 */
 	error?: string,
+};
+
+/**  环境摘要。 */
+export type DiagEnv = DiagEnv_Serialize | DiagEnv_Deserialize;
+
+/**  环境摘要。 */
+export type DiagEnv_Deserialize = {
+	os: string,
+	arch: string,
+	/**  Windows 版本（ProductName + DisplayVersion + build）；其他平台为 None。 */
+	windows?: string | null,
+	webview2: boolean,
+	disk_free_mb?: number | null,
+};
+
+/**  环境摘要。 */
+export type DiagEnv_Serialize = {
+	os: string,
+	arch: string,
+	/**  Windows 版本（ProductName + DisplayVersion + build）；其他平台为 None。 */
+	windows: string | null,
+	webview2: boolean,
+	disk_free_mb: number | null,
+};
+
+/**  安全模式界面展示 + 诊断包内容。 */
+export type Diagnostics = Diagnostics_Serialize | Diagnostics_Deserialize;
+
+/**  安全模式界面展示 + 诊断包内容。 */
+export type Diagnostics_Deserialize = {
+	generated_at: number,
+	/**  进入安全模式的原因（手动 / 连续失败 / 配置损坏 / 白屏）。 */
+	mode: string,
+	exe: string,
+	manager_dir: string,
+	root: string,
+	logs_dir: string,
+	config_present: boolean,
+	broken_configs: string[],
+	startup_failures: number,
+	clean_exit: boolean,
+	versions: string[],
+	instance_count: number,
+	env: DiagEnv_Deserialize,
+	/**  app.log 尾部（已脱敏），供界面「最近错误」区展示。 */
+	recent_errors: string,
+};
+
+/**  安全模式界面展示 + 诊断包内容。 */
+export type Diagnostics_Serialize = {
+	generated_at: number,
+	/**  进入安全模式的原因（手动 / 连续失败 / 配置损坏 / 白屏）。 */
+	mode: string,
+	exe: string,
+	manager_dir: string,
+	root: string,
+	logs_dir: string,
+	config_present: boolean,
+	broken_configs: string[],
+	startup_failures: number,
+	clean_exit: boolean,
+	versions: string[],
+	instance_count: number,
+	env: DiagEnv_Serialize,
+	/**  app.log 尾部（已脱敏），供界面「最近错误」区展示。 */
+	recent_errors: string,
 };
 
 /**  插件操作结果（安装对话框「完成」页用：name 为新装/变更的依赖名；卸载为 None）。 */
@@ -843,6 +922,25 @@ export type RuntimeStatus = {
 	bundled_pnpm_ok: boolean,
 	/**  是否支持便携运行时自动下载（目前仅 Windows） */
 	portable_supported: boolean,
+};
+
+/**  安全模式界面首屏数据：原因 + 诊断摘要。 */
+export type SafeModeInfo = SafeModeInfo_Serialize | SafeModeInfo_Deserialize;
+
+/**  安全模式界面首屏数据：原因 + 诊断摘要。 */
+export type SafeModeInfo_Deserialize = {
+	manual: boolean,
+	config_broken: boolean,
+	reason: string,
+	diag: Diagnostics_Deserialize,
+};
+
+/**  安全模式界面首屏数据：原因 + 诊断摘要。 */
+export type SafeModeInfo_Serialize = {
+	manual: boolean,
+	config_broken: boolean,
+	reason: string,
+	diag: Diagnostics_Serialize,
 };
 
 export type SharedHomeHealth = SharedHomeHealth_Serialize | SharedHomeHealth_Deserialize;

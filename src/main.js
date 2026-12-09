@@ -1,5 +1,5 @@
 import { createApp } from "vue";
-import { getLaunchMode, getLaunchError } from "./api/app.js";
+import { getLaunchMode, getLaunchError, appReady } from "./api/app.js";
 import "./styles/common.css";
 import "./styles/dsplugins.css";
 import { applyStored } from "./composables/useTheme.js";
@@ -26,3 +26,7 @@ const launchError = launchMode ? await getLaunchError().catch(() => null) : null
 document.getElementById("boot-skeleton")?.remove();
 
 createApp(App, { launchMode, launchError }).mount("#app");
+
+// v0.4.1 S-1：首屏挂载完成 → 通知后端（清零连续失败计数、关闭白屏看门狗）。
+// 不 await：IPC 失败不应阻塞界面；后端也会在 30 秒后兜底进入安全模式。
+appReady().catch(() => {});
