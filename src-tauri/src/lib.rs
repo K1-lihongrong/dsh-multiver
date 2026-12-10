@@ -684,10 +684,13 @@ pub fn run() {
             } else if let Err(e) = window::create_main_window(app.handle()) {
                 let root = ctx_setup.dirs_snapshot().root;
                 logging::log_app_error(&root, "startup", &format!("主窗口创建失败：{e}"));
-                placement::show_blocking_hint(&format!(
-                    "主窗口无法创建（WebView2 初始化失败）。\n\n{e}\n\n可尝试：检查 Microsoft Edge WebView2 运行时是否安装；把程序移到普通可写目录后重试。\n\n日志目录：\n  {}\n",
-                    root.join("logs").display()
-                ));
+                // v0.4.1 补充：按错误码给不同指引（0x800700AA 是残留进程占用，不是没装 WebView2）。
+                let hint = placement::main_window_failure_hint(
+                    &e,
+                    &root,
+                    placement::webview_data_dir().as_deref(),
+                );
+                placement::show_blocking_hint(&hint);
                 std::process::exit(1);
             }
 

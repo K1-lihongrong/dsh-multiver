@@ -27,12 +27,13 @@
 
 ## 修复
 
+- 主窗口创建失败的原生提示按错误码分流：`0x800700AA` 说明 WebView2 用户数据目录被残留进程（`msedgewebview2`）占用，给出结束进程、等待 5~10 秒重试的步骤与数据目录路径；`0x8000FFFF` 指向用 `--safe-mode` 进入安全模式并重置 WebView2 数据；其他错误才提示检查 WebView2 安装与运行目录。此前一律提示「检查 WebView2 是否安装」，会把「目录被占用」误诊为「没安装」。
 - GUI 的 `set_root` 与 CLI 对齐：先创建目录并做可写探测，成功后保存配置；失败时提示目录不可写，不再先落盘再报错。
 - `config.json` 损坏回退默认时，本次启动进入安全模式并说明「原文件已重命名保留、配置已回退」，而不是只写日志。
 
 ## 验证
 
-- Rust 单测 290 passed / 1 ignored；`cargo fmt --check` 与 `cargo clippy -D warnings` 通过。
+- Rust 单测 291 passed / 1 ignored；`cargo fmt --check` 与 `cargo clippy -D warnings` 通过。
 - E2E 83 passed。
 - `pnpm build` 通过。
 - Windows 实机冒烟（debug + release 打包产物）：主窗口正常启动；`--safe-mode` 打开独立安全模式窗口；独立 WebView2 数据目录已创建；release exe 10.85 MB（预算 ≤ 12 MB）。

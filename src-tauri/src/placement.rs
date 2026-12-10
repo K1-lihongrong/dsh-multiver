@@ -109,6 +109,65 @@ pub fn ui_is_chinese() -> bool {
     true
 }
 
+/// 管理器主窗口的 WebView2 用户数据目录（Tauri 默认：%LOCALAPPDATA%\\<identifier>）。
+#[cfg(windows)]
+pub fn webview_data_dir() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(std::path::PathBuf::from(base).join("io.github.K1-lihongrong.dsh-multiver"))
+}
+
+#[cfg(not(windows))]
+pub fn webview_data_dir() -> Option<std::path::PathBuf> {
+    None
+}
+
+/// 主窗口创建失败时的原生提示文案（按错误码分流）。
+///
+/// 为什么分流：0x800700AA 是「WebView2 用户数据目录被占用」（残留进程），
+/// 与「WebView2 未安装」无关；统一的「检查 WebView2 是否安装」会把人带偏。
+pub fn main_window_failure_hint(err: &str, exe_dir: &Path, webview_dir: Option<&Path>) -> String {
+    let data = webview_dir
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "(未知)".to_string());
+    let log_dir = exe_dir.join("logs");
+    if err.contains("0x800700AA")
+        || err.contains("在使用中")
+        || err.to_ascii_lowercase().contains("in use")
+    {
+        format!(
+            "主窗口无法创建：WebView2 用户数据目录正被占用（0x800700AA）。\n\n\
+             通常是上一个管理器或残留的 msedgewebview2 进程还没退出：\n\
+               1) 关闭所有 dsh-multiver 窗口；\n\
+               2) 在任务管理器结束残留的 msedgewebview2.exe（只结束属于本程序的）；\n\
+               3) 等 5~10 秒后重新启动。\n\n\
+             WebView2 数据目录：\n  {}\n\n\
+             若反复出现，请把 exe 放到普通可写目录后重试。\n\n\
+             日志目录：\n  {}",
+            data,
+            log_dir.display()
+        )
+    } else if err.contains("0x8000FFFF") {
+        format!(
+            "主窗口无法创建：WebView2 初始化出现灾难性故障（0x8000FFFF）。\n\n\
+             常见原因是 WebView2 数据目录损坏或被占用。可尝试：\n\
+               1) 关闭所有 dsh-multiver / msedgewebview2 进程后重试；\n\
+               2) 用 dsh-multiver.exe --safe-mode 进入安全模式，执行「重置 WebView2 数据」；\n\
+               3) 仍无效时修复或重装 Microsoft Edge WebView2 运行时。\n\n\
+             WebView2 数据目录：\n  {}\n\n\
+             日志目录：\n  {}",
+            data,
+            log_dir.display()
+        )
+    } else {
+        format!(
+            "主窗口无法创建（WebView2 初始化失败）。\n\n{}\n\n\
+             可尝试：检查 Microsoft Edge WebView2 运行时是否安装；把程序放到普通可写目录后重试。\n\n\
+             日志目录：\n  {}",
+            err,
+            log_dir.display()
+        )
+    }
+}
 /// 弹出原生阻塞提示。Windows 用 MessageBoxW（不依赖 WebView2）；其他平台打到 stderr。
 #[cfg(windows)]
 pub fn show_blocking_hint(text: &str) {
@@ -180,6 +239,40 @@ mod tests {
         let err = probe_writable(&file).unwrap_err();
         assert!(err.contains("不存在"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn main_window_failure_hint_branches_by_error_code() {
+        let exe = Path::new(r"E:\Tools\dsh-multiver");
+        let wv = Path::new(r"C:\Users\u\AppData\Local\io.github.K1-lihongrong.dsh-multiver");
+
+        let busy = main_window_failure_hint(
+            "WebView2 error: WindowsError(Error { code: HRESULT(0x800700AA), message: \"请求的资源在使用中。\" })",
+            exe,
+            Some(wv),
+        );
+        assert!(busy.contains("0x800700AA"), "{busy}");
+        assert!(busy.contains("msedgewebview2"), "{busy}");
+        assert!(busy.contains("5~10 秒"), "{busy}");
+        assert!(
+            busy.contains("io.github.K1-lihongrong.dsh-multiver"),
+            "{busy}"
+        );
+        assert!(
+            !busy.contains("是否安装"),
+            "占用错误不应提示去检查安装: {busy}"
+        );
+
+        let fatal = main_window_failure_hint(
+            "WebView2 error: WindowsError(Error { code: HRESULT(0x8000FFFF), message: \"灾难性故障\" })",
+            exe,
+            Some(wv),
+        );
+        assert!(fatal.contains("0x8000FFFF"), "{fatal}");
+        assert!(fatal.contains("--safe-mode"), "{fatal}");
+
+        let generic = main_window_failure_hint("some other error", exe, None);
+        assert!(generic.contains("WebView2 运行时是否安装"), "{generic}");
     }
 
     #[test]
