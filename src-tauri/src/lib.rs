@@ -21,6 +21,7 @@ mod net;
 mod paths;
 mod placement;
 mod plugin_failure;
+mod plugin_import;
 mod ports;
 #[cfg(unix)]
 mod procreg;

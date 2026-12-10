@@ -12,6 +12,7 @@
   - 修复动作（全部二次确认，写入 `<数据根>/state/safe-repair.json`，在下次启动最前面执行；破坏性动作不直接删除，清理目录移入 `<数据根>/trash/safe-reset-<时间戳>/`，重置配置备份到 `backup/`）：导出脱敏诊断包（`<程序目录>/backup/diagnostics-<时间戳>.zip`）、重置配置（备份到 `backup/` 后写回默认；`versions/`、`homes/` 保留）、重置 WebView2 数据（主窗口与内嵌窗口，含主题 / 语言偏好）、初始化工作环境（`versions/` `home/` `homes/` `store/` `cache/` `state/` `webview/` `logs/` 与 `config.json` 移入 trash 并重建；`assets/`、未知文件、exe 保留）、卸载重装指引（含下载页链接与部署步骤：放到普通可写目录、替换 exe、修复/重装 WebView2 的入口）。
   - 退出：「继续正常启动」清空失败计数、重建 / 聚焦主窗口并关闭安全模式窗口；直接关闭安全模式窗口也可，没有主窗口时进程干净退出。
   - 安全约束：不自动删数据、不修改 ACL、不删除 exe；不碰官方 `~/.dsh`、`assets/` 与数据根下的未知文件。
+- **插件导入（GAP-025 配套）**：路径设置新增说明——复用官方 DSH_HOME 时内嵌窗口读取 `~/.dsh/profiles/web`，桌面版插件在 `profiles/desktop`，不会自动出现；提供「导入插件到 web profile」：合并官方 desktop/web 的插件清单到当前 home 的 web profile（仅 dependencies 与 bundles；node_modules 用 junction 链接到 desktop，免重装；桌面专属 `@deepseek-ai/dsh-experimental-*` 默认跳过；写前备份、可撤销）。
 - **窄窗标题栏（GAP-023）**：顶栏保持单行，三键用 `margin-left:auto` + `flex:0 0 auto` 固定在右上角，不再被根目录行挤到第二行；根目录行可收缩，窗口窄于 720px 时自动隐藏，品牌标题省略。三键顺序、图标与行为不变。
 - **GAP-025 启动 / 磁盘开销修复**：
   - 旧布局 WebView2 回收：版本仍存在但只有 `EBWebView` 旧布局时，该目录也判为孤儿并回收（实测可回收约 794 MB）。
@@ -33,8 +34,8 @@
 
 ## 验证
 
-- Rust 单测 291 passed / 1 ignored；`cargo fmt --check` 与 `cargo clippy -D warnings` 通过。
-- E2E 83 passed。
+- Rust 单测 295 passed / 1 ignored；`cargo fmt --check` 与 `cargo clippy -D warnings` 通过。
+- E2E 85 passed（新增插件导入用例）。
 - `pnpm build` 通过。
 - Windows 实机冒烟（debug + release 打包产物）：主窗口正常启动；`--safe-mode` 打开独立安全模式窗口；独立 WebView2 数据目录已创建；release exe 10.85 MB（预算 ≤ 12 MB）。
 - 修复意图实机验证：写入 `reset_webview` 意图后重启，`webview/` 与主窗口 WebView2 数据被移入 `trash/safe-reset-<时间戳>/`，意图文件被消费。

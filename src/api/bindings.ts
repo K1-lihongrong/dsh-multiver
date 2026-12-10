@@ -212,6 +212,9 @@ export const commands = {
 	safe_mode_continue: () => typedError<string, string>(__TAURI_INVOKE("safe_mode_continue")),
 	/**  打开日志 / 数据根 / 诊断包目录。 */
 	safe_mode_open_path: (kind: string) => typedError<null, string>(__TAURI_INVOKE("safe_mode_open_path", { kind })),
+	plugin_import_preview: (includeDesktopOnly: boolean | null, includeBridge: boolean | null) => typedError<PluginImportPreview_Serialize, string>(__TAURI_INVOKE("plugin_import_preview", { includeDesktopOnly, includeBridge })),
+	plugin_import_apply: (includeDesktopOnly: boolean | null, includeBridge: boolean | null) => typedError<PluginImportResult, string>(__TAURI_INVOKE("plugin_import_apply", { includeDesktopOnly, includeBridge })),
+	plugin_import_rollback: () => typedError<string, string>(__TAURI_INVOKE("plugin_import_rollback")),
 };
 
 /* Types */
@@ -861,6 +864,52 @@ export type PluginFailure_Serialize = {
 	detail: string,
 	raw: string,
 	log_path: string | null,
+};
+
+export type PluginImportEntry = {
+	name: string,
+	spec: string,
+	/**  dependency / bundle / both */
+	kind: string,
+	desktop_only: boolean,
+	local_link: boolean,
+};
+
+export type PluginImportPreview = PluginImportPreview_Serialize | PluginImportPreview_Deserialize;
+
+export type PluginImportPreview_Deserialize = {
+	source_home: string,
+	target_home: string,
+	target_profile: string,
+	source_profiles: string[],
+	add: PluginImportEntry[],
+	already_present: string[],
+	skipped_desktop_only: string[],
+	local_links: string[],
+	node_modules_action: string,
+	node_modules_from?: string | null,
+	warnings: string[],
+};
+
+export type PluginImportPreview_Serialize = {
+	source_home: string,
+	target_home: string,
+	target_profile: string,
+	source_profiles: string[],
+	add: PluginImportEntry[],
+	already_present: string[],
+	skipped_desktop_only: string[],
+	local_links: string[],
+	node_modules_action: string,
+	node_modules_from: string | null,
+	warnings: string[],
+};
+
+export type PluginImportResult = {
+	applied: string[],
+	backup: string,
+	node_modules: string,
+	warnings: string[],
 };
 
 export type PluginUpdateResult = PluginUpdateResult_Serialize | PluginUpdateResult_Deserialize;

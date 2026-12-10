@@ -90,6 +90,9 @@ pub(crate) fn builder() -> Builder<tauri::Wry> {
             crate::commands::safe_mode_repair,
             crate::commands::safe_mode_continue,
             crate::commands::safe_mode_open_path,
+            crate::commands::plugin_import_preview,
+            crate::commands::plugin_import_apply,
+            crate::commands::plugin_import_rollback,
         ])
 }
 
