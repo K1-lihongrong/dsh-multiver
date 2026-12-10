@@ -12,12 +12,102 @@
 
 use std::path::Path;
 
+/// 目录是否带「低完整性 + 禁止向上写」标签（DSH workspace 的沙箱标记）。
+///
+/// 实测（2026-12-10）：DSH workspace 根目录带
+/// `Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)`；在其下**新建**的子目录会继承该标签，
+/// WebView2 主窗口初始化以 `0x800700AA` 失败；而 workspace 里早于该标签创建的旧目录
+/// （如 src-tauri/target/release）没有该标签，程序可以正常启动。
+/// 文件级可写性探测发现不了它，必须直接读 mandatory label。
+#[cfg(windows)]
+pub fn dir_has_low_integrity_no_write_up(dir: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        GetAce, ACE_HEADER, ACL, LABEL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    };
+    const SYSTEM_MANDATORY_LABEL_ACE_TYPE: u8 = 0x11;
+    const SYSTEM_MANDATORY_LABEL_NO_WRITE_UP: u32 = 0x1;
+    const LOW_INTEGRITY_RID: u32 = 0x1000;
+
+    let wide: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut sacl: *mut ACL = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let rc = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            LABEL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sacl,
+            &mut sd,
+        )
+    };
+    if rc != 0 || sacl.is_null() {
+        return false;
+    }
+    let mut found = false;
+    let mut index = 0u32;
+    loop {
+        let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
+        if unsafe { GetAce(sacl, index, &mut ace) } == 0 {
+            break;
+        }
+        let header = unsafe { &*(ace as *const ACE_HEADER) };
+        if header.AceType == SYSTEM_MANDATORY_LABEL_ACE_TYPE && header.AceSize >= 20 {
+            // ACE 布局：Header(4) + Mask(4) + SID；SID 布局：rev(1)+count(1)+authority(6)+subauth(n*4)
+            let mask = unsafe { std::ptr::read_unaligned((ace as *const u8).add(4) as *const u32) };
+            let sid = unsafe { (ace as *const u8).add(8) };
+            let subauth_count = unsafe { *sid.add(1) } as usize;
+            let authority = unsafe { std::slice::from_raw_parts(sid.add(2), 6) };
+            let is_label_authority = authority == [0, 0, 0, 0, 0, 16];
+            let rid = if subauth_count >= 1 {
+                Some(unsafe { std::ptr::read_unaligned(sid.add(8) as *const u32) })
+            } else {
+                None
+            };
+            if is_label_authority
+                && rid == Some(LOW_INTEGRITY_RID)
+                && mask & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP != 0
+            {
+                found = true;
+                break;
+            }
+        }
+        index += 1;
+    }
+    unsafe {
+        LocalFree(sd as _);
+    }
+    found
+}
+
+#[cfg(not(windows))]
+pub fn dir_has_low_integrity_no_write_up(_dir: &Path) -> bool {
+    false
+}
+
 /// 探测目录可写性：创建 → 写入 → 重命名 → 删除 唯一临时文件。
 ///
 /// 任一步失败即判定不可写。返回直接展示给用户的原因（不展开 ACL 术语）。
 pub fn probe_writable(dir: &Path) -> Result<(), String> {
     if !dir.is_dir() {
         return Err("程序所在目录不存在或不是目录".to_string());
+    }
+
+    // DSH workspace 一类受限目录：文件级操作可能成功，但目录带低完整性标签，
+    // WebView2 初始化会以 0x800700AA 失败（实测，见函数注释）。
+    if dir_has_low_integrity_no_write_up(dir) {
+        return Err(
+            "程序目录带低完整性标签（DSH workspace 的沙箱限制）；WebView2 无法初始化".to_string(),
+        );
     }
 
     // 唯一名：进程号 + 纳秒。create_new 保证绝不覆盖用户已有文件。
@@ -219,6 +309,33 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
         assert!(leftovers.is_empty(), "探测后不应残留文件：{leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn probe_reports_low_integrity_label() {
+        let dir = temp_dir("low-label");
+        // 普通临时目录不带低完整性标签
+        assert!(!dir_has_low_integrity_no_write_up(&dir));
+        assert!(probe_writable(&dir).is_ok(), "普通目录不应被标签判定拦截");
+
+        #[cfg(windows)]
+        {
+            // 给临时目录打上与 DSH workspace 等价的低完整性标签（需要管理员；
+            // 命令失败时跳过，不把测试变成环境依赖）。
+            let ok = std::process::Command::new("icacls")
+                .arg(&dir)
+                .arg("/setintegritylevel")
+                .arg("(OI)(CI)Low")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if ok {
+                assert!(dir_has_low_integrity_no_write_up(&dir));
+                let err = probe_writable(&dir).unwrap_err();
+                assert!(err.contains("低完整性"), "{err}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
