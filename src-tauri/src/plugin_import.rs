@@ -419,7 +419,7 @@ pub fn rollback(manager_dir: &Path) -> Result<String, String> {
         if let Some(junction) = state.get("junction").and_then(|v| v.as_str()) {
             let p = Path::new(junction);
             if p.exists() {
-                std::fs::remove_dir(p).map_err(|e| format!("删除 junction 失败：{e}"))?;
+                remove_link(p).map_err(|e| format!("删除链接失败：{e}"))?;
             }
         }
     }
@@ -468,6 +468,17 @@ fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
 #[cfg(not(windows))]
 fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(target, link).map_err(|e| format!("创建符号链接失败：{e}"))
+}
+
+/// 删除目录链接：Windows 用 remove_dir（junction），Unix 用 remove_file（symlink）。
+#[cfg(windows)]
+fn remove_link(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_dir(path)
+}
+
+#[cfg(not(windows))]
+fn remove_link(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(path)
 }
 
 #[cfg(test)]
@@ -612,7 +623,7 @@ mod tests {
             .unwrap();
             let junction = state.get("junction").unwrap().as_str().unwrap().to_string();
             if Path::new(&junction).exists() {
-                std::fs::remove_dir(&junction).unwrap();
+                remove_link(Path::new(&junction)).unwrap();
             }
             let backup = state.get("backup").unwrap().as_str().unwrap().to_string();
             std::fs::copy(&backup, &pkg).unwrap();
