@@ -14,6 +14,7 @@
 - 启动位置防呆（GAP-021）：在 Tauri / WebView2 初始化前探测程序目录可写性；失败时用 Win32 原生对话框说明原因与正确放置位置，不再出现窗口不显示或 `0x800700AA` / `0x8000FFFF`。新增 `src-tauri/src/placement.rs`。
 - 窄窗口标题栏（GAP-023）：顶栏始终单行，三键固定在右上角；根目录行窄于 720px 时隐藏，品牌标题省略。
 - 安全模式（GAP-024）：主界面起不来时的兜底入口。入口有 `--safe-mode`、连续 3 次非正常退出、30 秒白屏看门狗、`config.json` 损坏；独立窗口 + 独立 WebView2 数据目录 + 静态页（不加载 Vue、不启动 DSH、不联网），5 语界面；可导出脱敏诊断包、重置配置、重置 WebView2 数据、初始化工作环境（全部二次确认，移入 `trash/safe-reset-<ts>/`，下次启动前执行）、查看重装指引；「继续正常启动」清空失败计数并重建主窗口。
+- 插件导入：`dsh-multiver-bridge` 只有在 junction 指向的 desktop `node_modules` 里可解析时才写入 web 的 `bundles`；否则跳过并提示用插件面板单独安装，避免每次启动报 `cannot resolve profile bundle "dsh-multiver-bridge"`。
 - 插件导入（GAP-025 配套）：路径设置新增说明「复用官方 DSH_HOME 后内嵌窗口读 profiles/web，桌面版插件在 profiles/desktop」；新增「导入插件到 web profile」：把官方 DSH 的 desktop/web 插件清单合并到当前生效 home 的 web profile（只改 dependencies + dsh.profile.bundles；node_modules 用 junction 指向 desktop；桌面专属 experimental 包默认跳过；写前备份、可撤销）。
 - 旧布局 WebView2 数据回收（GAP-025 H-3）：版本存活但仍是旧布局（`webview/<版本>/EBWebView`）时按孤儿回收，不再永久占用（本机实测约 794 MB）。
 - 插件面板默认 `web` profile，并在下拉中标注 `desktop` 为「桌面端专用，CLI 不可管理」（GAP-025 H-5，5 语词条）。

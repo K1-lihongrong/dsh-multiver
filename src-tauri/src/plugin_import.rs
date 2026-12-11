@@ -210,35 +210,6 @@ fn build_plan_for(
         }
     }
 
-    if include_bridge
-        && !target_deps.contains_key(BRIDGE_PKG)
-        && !target_bundles.iter().any(|b| b == BRIDGE_PKG)
-        && !planned.contains_key(BRIDGE_PKG)
-    {
-        planned.insert(
-            BRIDGE_PKG.to_string(),
-            PluginImportEntry {
-                name: BRIDGE_PKG.to_string(),
-                spec: bridge_spec.unwrap_or_else(|| "^0.2.1".to_string()),
-                kind: "both".to_string(),
-                desktop_only: false,
-                local_link: false,
-            },
-        );
-    }
-
-    for entry in planned.values() {
-        if !entry.spec.is_empty() {
-            target["dependencies"][&entry.name] = Value::String(entry.spec.clone());
-        }
-        if !target_bundles.contains(&entry.name) {
-            target_bundles.push(entry.name.clone());
-        }
-        add.push(entry.clone());
-    }
-    target["dsh"]["profile"]["bundles"] =
-        Value::Array(target_bundles.iter().cloned().map(Value::String).collect());
-
     let target_nm = profile_dir(target_home, TARGET_PROFILE).join("node_modules");
     let source_nm = profile_dir(source_home, "desktop").join("node_modules");
     let (action, from) = if target_nm.exists() {
@@ -252,6 +223,49 @@ fn build_plan_for(
         warnings.push("目标 web/node_modules 与源 desktop/node_modules 都不存在：清单已合并，但需在插件面板安装后才能激活".to_string());
         ("install-needed".to_string(), None)
     };
+
+    if include_bridge
+        && !target_deps.contains_key(BRIDGE_PKG)
+        && !target_bundles.iter().any(|b| b == BRIDGE_PKG)
+        && !planned.contains_key(BRIDGE_PKG)
+    {
+        // junction 只指向 desktop 的 node_modules；bridge 不在那里就解析不到。
+        // 写进 bundles 只会让 dsh 每次启动报 "cannot resolve profile bundle"。
+        let resolvable = if target_nm.exists() {
+            target_nm.join(BRIDGE_PKG).exists()
+        } else {
+            source_nm.join(BRIDGE_PKG).exists()
+        };
+        if resolvable {
+            planned.insert(
+                BRIDGE_PKG.to_string(),
+                PluginImportEntry {
+                    name: BRIDGE_PKG.to_string(),
+                    spec: bridge_spec.unwrap_or_else(|| "^0.2.1".to_string()),
+                    kind: "both".to_string(),
+                    desktop_only: false,
+                    local_link: false,
+                },
+            );
+        } else {
+            warnings.push(
+                "dsh-multiver-bridge 不在可解析的 node_modules 中（junction 只指向 desktop），已跳过；可在插件面板单独安装"
+                    .to_string(),
+            );
+        }
+    }
+
+    for entry in planned.values() {
+        if !entry.spec.is_empty() {
+            target["dependencies"][&entry.name] = Value::String(entry.spec.clone());
+        }
+        if !target_bundles.contains(&entry.name) {
+            target_bundles.push(entry.name.clone());
+        }
+        add.push(entry.clone());
+    }
+    target["dsh"]["profile"]["bundles"] =
+        Value::Array(target_bundles.iter().cloned().map(Value::String).collect());
 
     warnings.push(
         "导入的插件来自桌面版 DSH，可能与当前使用的 dsh 版本不兼容；不激活时可回滚或使用「允许此版本」"
@@ -544,6 +558,13 @@ mod tests {
     #[test]
     fn plan_can_include_desktop_only_and_bridge() {
         let (src, tgt) = sample_homes("include");
+        // bridge 必须能在 junction 指向的 desktop node_modules 里解析，才会被加入。
+        std::fs::create_dir_all(
+            profile_dir(&src, "desktop")
+                .join("node_modules")
+                .join(BRIDGE_PKG),
+        )
+        .unwrap();
         let out = build_plan_for(&src, &tgt, true, true, Some("^0.2.2".to_string()));
         let names: Vec<&str> = out.preview.add.iter().map(|e| e.name.as_str()).collect();
         assert!(
@@ -553,6 +574,20 @@ mod tests {
         assert!(names.contains(&BRIDGE_PKG), "{names:?}");
         let deps = deps_of(&out.target);
         assert_eq!(deps.get(BRIDGE_PKG).map(|s| s.as_str()), Some("^0.2.2"));
+        let _ = std::fs::remove_dir_all(src.parent().unwrap());
+    }
+
+    #[test]
+    fn plan_skips_bridge_when_not_resolvable() {
+        let (src, tgt) = sample_homes("bridge-missing");
+        let out = build_plan_for(&src, &tgt, false, true, None);
+        let names: Vec<&str> = out.preview.add.iter().map(|e| e.name.as_str()).collect();
+        assert!(!names.contains(&BRIDGE_PKG), "{names:?}");
+        assert!(
+            out.preview.warnings.iter().any(|w| w.contains("bridge")),
+            "{:?}",
+            out.preview.warnings
+        );
         let _ = std::fs::remove_dir_all(src.parent().unwrap());
     }
 
