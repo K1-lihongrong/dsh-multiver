@@ -45,6 +45,31 @@ pub(crate) fn parse_open_settings(args: &[String]) -> Option<String> {
     None
 }
 
+/// 命令行是否带 `--safe-mode`（v0.4.1 S-1）。必须在 CLI 分流之前被识别。
+pub(crate) fn parse_safe_mode(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--safe-mode")
+}
+
+/// 按 tauri.conf.json 的 label=main 配置创建主窗口（v0.4.1：窗口改为程序化创建）。
+///
+/// 为什么改成程序化创建：tauri.conf.json 里主窗口是 `"create": false`。
+/// 安全模式需要「主窗口一次都不创建」，否则主 WebView2 缓存损坏时进程在
+/// 初始化阶段就失败，兜底窗口没机会出现（路线图 §10.6）。
+pub(crate) fn create_main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or_else(|| "tauri.conf.json 中找不到 label=main 的窗口配置".to_string())?;
+    tauri::WebviewWindowBuilder::from_config(app, &config)
+        .map_err(|e| format!("创建主窗口失败（from_config）: {e}"))?
+        .build()
+        .map_err(|e| format!("创建主窗口失败（build）: {e}"))
+}
+
 /// 只设**进程级** AUMID——必须在任何窗口创建之前调用。
 ///
 /// 若进程无 AUMID，任务栏会退化为"找指向该 exe 的快捷方式并取其图标"，
@@ -182,6 +207,15 @@ pub(crate) fn set_dwm_dark(_window: &tauri::WebviewWindow, _dark: bool) {}
 pub(crate) fn ensure_main_window(app: &tauri::AppHandle) -> Result<&'static str, String> {
     use tauri::Manager;
 
+    // v0.4.1：安全模式进程里没有主窗口，第二实例应聚焦安全模式窗口，
+    // 不能去重建主窗口（可能正是主界面起不来才进的兜底模式）。
+    if let Some(ctx) = app.try_state::<crate::AppCtx>() {
+        if ctx.safe_mode().active() {
+            crate::safe_mode::window::open(app)?;
+            return Ok("safe-mode");
+        }
+    }
+
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.unminimize();
         let _ = main.show();
@@ -220,19 +254,7 @@ pub(crate) fn ensure_main_window(app: &tauri::AppHandle) -> Result<&'static str,
         }
     }
 
-    let config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == "main")
-        .cloned()
-        .ok_or_else(|| "tauri.conf.json 中找不到 label=main 的窗口配置".to_string())?;
-
-    let win = tauri::WebviewWindowBuilder::from_config(app, &config)
-        .map_err(|e| format!("重建主窗口失败（from_config）: {}", e))?
-        .build()
-        .map_err(|e| format!("重建主窗口失败（build）: {}", e))?;
+    let win = create_main_window(app).map_err(|e| format!("重建主窗口失败: {e}"))?;
 
     let _ = win.unminimize();
     let _ = win.show();

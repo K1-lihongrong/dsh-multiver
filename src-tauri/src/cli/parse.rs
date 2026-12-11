@@ -13,7 +13,13 @@ use super::{CliCommand, InstanceAction, IsolateAction};
 pub fn parse(args: &[String]) -> Result<Option<CliCommand>, String> {
     // GUI 专用参数（内部）：出现即走 GUI 路径，不当作 CLI。
     // `--open-settings` 允许 `=值` 形式，故用前缀匹配而非全等。
-    const GUI_FLAGS: [&str; 3] = ["--launch-version", "--open-settings", "--debug-progress"];
+    // --safe-mode（v0.4.1）同样是 GUI 专用：必须在 CLI 分流之前识别。
+    const GUI_FLAGS: [&str; 4] = [
+        "--launch-version",
+        "--open-settings",
+        "--debug-progress",
+        "--safe-mode",
+    ];
     if let Some(first) = args.first() {
         if GUI_FLAGS
             .iter()

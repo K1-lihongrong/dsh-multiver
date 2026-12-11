@@ -83,6 +83,16 @@ pub(crate) fn builder() -> Builder<tauri::Wry> {
             crate::commands::ds_probe_registries,
             crate::commands::ds_plugin_catalog,
             crate::commands::ds_plugin_catalog_check,
+            crate::commands::safe_mode_info,
+            crate::commands::safe_mode_app_ready,
+            crate::commands::safe_mode_diagnostics,
+            crate::commands::safe_mode_export,
+            crate::commands::safe_mode_repair,
+            crate::commands::safe_mode_continue,
+            crate::commands::safe_mode_open_path,
+            crate::commands::plugin_import_preview,
+            crate::commands::plugin_import_apply,
+            crate::commands::plugin_import_rollback,
         ])
 }
 

@@ -74,6 +74,9 @@ fn alive_versions(versions_dir: &Path) -> std::collections::HashSet<String> {
     alive
 }
 
+/// 旧布局 WebView2 数据目录名（迁移前直接位于 `webview/<版本>/EBWebView`）。
+const LEGACY_WEBVIEW_DIR: &str = "EBWebView";
+
 /// 新布局的判定锚点：存在 `_shared` 或任一已挂载实例子目录。
 /// 旧布局（文件直接位于版本目录）不参与子目录清理，避免误删 WebView2 profile。
 fn has_new_layout(base: &Path, mounted: &[String]) -> bool {
@@ -84,7 +87,8 @@ fn has_new_layout(base: &Path, mounted: &[String]) -> bool {
 ///
 /// - 顶层版本不存在 -> 删整个 `webview/<版本>`；
 /// - 版本存在 -> 只删未挂载的实例子目录，保留 `_shared`；
-/// - 旧布局（无 `_shared`、无已挂载实例子目录）整目录跳过。
+/// - 旧布局（无 `_shared`、无已挂载实例子目录）-> 只删 `<版本>/EBWebView`
+///   （旧布局的 WebView2 数据目录，常驻数 GB）；版本目录本身及其它文件保留。
 pub fn cleanup_orphan_webviews(
     versions_dir: &Path,
     webview_dir: &Path,
@@ -107,6 +111,11 @@ pub fn cleanup_orphan_webviews(
             let ids = mounted.get(&name).cloned().unwrap_or_default();
             let base = e.path();
             if !has_new_layout(&base, &ids) {
+                // 旧布局：只回收 WebView2 数据目录，版本目录里可能还有别的文件
+                let legacy = base.join(LEGACY_WEBVIEW_DIR);
+                if legacy.is_dir() && std::fs::remove_dir_all(&legacy).is_ok() {
+                    removed.push(format!("{name}/{LEGACY_WEBVIEW_DIR}"));
+                }
                 continue;
             }
             if let Ok(children) = std::fs::read_dir(&base) {
@@ -128,7 +137,7 @@ pub fn cleanup_orphan_webviews(
     removed
 }
 
-/// 列出孤立 webview（版本不存在 + 未挂载实例子目录），**只列不删**。
+/// 列出孤立 webview（版本不存在 + 未挂载实例子目录 + 旧布局的 `EBWebView`），**只列不删**。
 pub fn list_orphan_webviews(
     versions_dir: &Path,
     webview_dir: &Path,
@@ -149,6 +158,10 @@ pub fn list_orphan_webviews(
             let ids = mounted.get(&name).cloned().unwrap_or_default();
             let base = e.path();
             if !has_new_layout(&base, &ids) {
+                // 旧布局：版本目录是活的，但其中的 EBWebView 可回收
+                if base.join(LEGACY_WEBVIEW_DIR).is_dir() {
+                    orphans.push(format!("{name}/{LEGACY_WEBVIEW_DIR}"));
+                }
                 continue;
             }
             if let Ok(children) = std::fs::read_dir(&base) {
@@ -311,16 +324,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// GAP-025 / H-3：旧布局不再整目录跳过——回收 `<版本>/EBWebView`，保留版本目录本身。
     #[test]
-    fn cleanup_skips_legacy_layout() {
+    fn cleanup_removes_legacy_ebwebview_only() {
         let base = tmp("webview-legacy");
         let versions = base.join("versions");
         let webview = base.join("webview");
         std::fs::create_dir_all(versions.join("v1")).unwrap();
-        std::fs::create_dir_all(webview.join("v1").join("EBWebView")).unwrap();
+        std::fs::create_dir_all(webview.join("v1").join("EBWebView").join("Default")).unwrap();
+        std::fs::write(webview.join("v1").join("marker"), b"x").unwrap();
+
+        let removed = cleanup_orphan_webviews(&versions, &webview, &HashMap::new());
+        assert_eq!(removed, vec!["v1/EBWebView"]);
+        // 只删 EBWebView：版本目录与旧布局的其它文件保留
+        assert!(!webview.join("v1").join("EBWebView").exists());
+        assert!(webview.join("v1").exists());
+        assert!(webview.join("v1").join("marker").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 旧布局但本来就没有 EBWebView（干净目录）不应被误删。
+    #[test]
+    fn cleanup_keeps_legacy_layout_without_ebwebview() {
+        let base = tmp("webview-legacy-clean");
+        let versions = base.join("versions");
+        let webview = base.join("webview");
+        std::fs::create_dir_all(versions.join("v1")).unwrap();
+        std::fs::create_dir_all(webview.join("v1")).unwrap();
+        std::fs::write(webview.join("v1").join("marker"), b"x").unwrap();
+
         let removed = cleanup_orphan_webviews(&versions, &webview, &HashMap::new());
         assert!(removed.is_empty());
-        assert!(webview.join("v1").join("EBWebView").exists());
+        assert!(webview.join("v1").join("marker").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// list 与 cleanup 口径一致：旧布局的 EBWebView 也列为孤儿，且只列不删。
+    #[test]
+    fn list_orphan_webviews_reports_legacy_ebwebview() {
+        let base = tmp("list-legacy");
+        let versions = base.join("versions");
+        let webview = base.join("webview");
+        std::fs::create_dir_all(versions.join("v1")).unwrap();
+        std::fs::create_dir_all(webview.join("v1").join("EBWebView")).unwrap();
+        let orphans = list_orphan_webviews(&versions, &webview, &HashMap::new());
+        assert_eq!(orphans, vec!["v1/EBWebView".to_string()]);
+        assert!(webview.join("v1").join("EBWebView").exists(), "不应删除");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 新布局下 EBWebView 走既有子目录回收，不能重复报告。
+    #[test]
+    fn cleanup_new_layout_reports_ebwebview_once() {
+        let base = tmp("webview-new-eb");
+        let versions = base.join("versions");
+        let webview = base.join("webview");
+        std::fs::create_dir_all(versions.join("v1")).unwrap();
+        std::fs::create_dir_all(webview.join("v1").join("_shared")).unwrap();
+        std::fs::create_dir_all(webview.join("v1").join("EBWebView")).unwrap();
+
+        let removed = cleanup_orphan_webviews(&versions, &webview, &HashMap::new());
+        assert_eq!(removed, vec!["v1/EBWebView"]);
+        assert!(webview.join("v1").join("_shared").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -9,8 +9,26 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 启动位置防呆（GAP-021）：在 Tauri / WebView2 初始化前探测程序目录可写性；失败时用 Win32 原生对话框说明原因与正确放置位置，不再出现窗口不显示或 `0x800700AA` / `0x8000FFFF`。新增 `src-tauri/src/placement.rs`。
+- 窄窗口标题栏（GAP-023）：顶栏始终单行，三键固定在右上角；根目录行窄于 720px 时隐藏，品牌标题省略。
+- 安全模式（GAP-024）：主界面起不来时的兜底入口。入口有 `--safe-mode`、连续 3 次非正常退出、30 秒白屏看门狗、`config.json` 损坏；独立窗口 + 独立 WebView2 数据目录 + 静态页（不加载 Vue、不启动 DSH、不联网），5 语界面；可导出脱敏诊断包、重置配置、重置 WebView2 数据、初始化工作环境（全部二次确认，移入 `trash/safe-reset-<ts>/`，下次启动前执行）、查看重装指引；「继续正常启动」清空失败计数并重建主窗口。
+- 插件导入：`dsh-multiver-bridge` 只有在 junction 指向的 desktop `node_modules` 里可解析时才写入 web 的 `bundles`；否则跳过并提示用插件面板单独安装，避免每次启动报 `cannot resolve profile bundle "dsh-multiver-bridge"`。
+- 插件导入（GAP-025 配套）：路径设置新增说明「复用官方 DSH_HOME 后内嵌窗口读 profiles/web，桌面版插件在 profiles/desktop」；新增「导入插件到 web profile」：把官方 DSH 的 desktop/web 插件清单合并到当前生效 home 的 web profile（只改 dependencies + dsh.profile.bundles；node_modules 用 junction 指向 desktop；桌面专属 experimental 包默认跳过；写前备份、可撤销）。
+- 旧布局 WebView2 数据回收（GAP-025 H-3）：版本存活但仍是旧布局（`webview/<版本>/EBWebView`）时按孤儿回收，不再永久占用（本机实测约 794 MB）。
+- 插件面板默认 `web` profile，并在下拉中标注 `desktop` 为「桌面端专用，CLI 不可管理」（GAP-025 H-5，5 语词条）。
+
+### 行为变更
+
+- 主窗口改为程序化创建（`tauri.conf.json` 主窗口 `create:false`）：这是安全模式能在主 WebView2 缓存损坏时仍打开兜底窗口的前提。正常启动行为不变。
+- 新增 `--safe-mode` 图形界面入口；第二实例带该参数时由已运行实例打开安全模式窗口。
+- 启动失败计数写入 `<数据根>/state/startup.json`；`app_ready`（前端首屏挂载完成）与正常退出都会清零。
+- `store prune` 节流语义调整（GAP-025 H-4）：开始执行前即写「尝试时间戳」，失败也等下一个 7 天窗口；延迟从启动后 30 秒改为 180 秒，避免与 dsh 启动抢磁盘 IO。
+
 ### 文档
 
+- 五语使用手册新增「安全模式」「放在不可写目录时的启动提示」「复用官方 DSH_HOME 的正确姿势」「内嵌窗口看不到已安装的插件」章节；README 五语补安全模式入口；RELEASE_NOTES 重写为 v0.4.1。
 - 使用手册同步 v0.4.0 实例模型：全局实例、`homes/<id>`、主按钮目标、实例管理面板、孤儿、trash、WebView2 `_shared`/`<id>`、`instance list --sizes`。
 - 新增 17 实例管理面板、18 添加插件对话框动图；09 重录为实例浮层。
 - 使用手册补齐英/日/韩/繁四份完整版本；17 个模块 × 5 语共 85 个 WebP（16 为 dsh 自身界面例外）。
@@ -26,6 +44,9 @@
 
 ### 修复
 
+- GUI `set_root` 与 CLI 对齐：先建目录并确认可写，再保存配置；创建失败时不再留下指向坏根的配置（v0.4.1 F-3）。
+- 启动位置探测识别 DSH workspace 的低完整性标签（Mandatory Label Low + NW）：这类目录里文件级操作能成功，但 WebView2 初始化会以 `0x800700AA` 失败；现在在 Tauri 初始化前直接提示「程序目录带低完整性标签」。
+- 主窗口创建失败时按错误码给出不同指引：`0x800700AA` 判定为 WebView2 用户数据目录被残留进程占用（给出结束 `msedgewebview2` 与等待重试步骤），`0x8000FFFF` 指向用 `--safe-mode` 重置 WebView2 数据；不再一律提示「检查 WebView2 是否安装」。
 - 安装进度阶段文案按界面语言显示（仅展示层映射，不改后端事件契约）。
 - 环境检查项的 `hint_key` 在 `install_hint` 为空时也能显示安装提示。
 

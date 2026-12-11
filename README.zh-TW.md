@@ -59,6 +59,7 @@ dsh-multiver 是 DeepSeek Harness 的輕量、可攜版本管理器。它可安�
   操作（`install` / `uninstall` / `set-default` / `isolate` / `clean`）、
   維運（`doctor` / `maintenance` / `export` / `import` / `run` / `set-root`）與執行個體（`instance`）等 24 個命令，
   支援 `--json`（機讀）、`--dry-run`（預覽）；不啟動介面即可完成全部操作，方便腳本化
+- 🛟 **安全模式（v0.4.1+）**：主介面起不來時用 `dsh-multiver.exe --safe-mode` 開啟獨立救援視窗，可診斷、匯出已脫敏診斷包、重設設定 / WebView2 快取、初始化工作環境；破壞性動作先移入 `trash/`，不會自動刪資料、改 ACL 或刪 exe。詳見[使用手冊 · 安全模式](docs/使用手册.zh-TW.md#s101)。
 
 ## 截圖
 
@@ -83,6 +84,8 @@ dsh-multiver 是 DeepSeek Harness 的輕量、可攜版本管理器。它可安�
 📖 **完整操作說明見 [使用手冊](docs/使用手册.zh-TW.md)** —— 含環境準備、各項功能、常見問題排查。
 
 🔍 **遇到問題？見 [問題日誌查看指南](docs/问题日志查看指南.md)** —— 日誌在哪、各記錄什麼、按現象怎麼查。
+
+> 🛟 **主介面打不開？** 連續 3 次非正常結束、主介面 30 秒未就緒或設定損壞時會自動進入安全模式，也可以隨時手動執行 `--safe-mode`；診斷與修復都在獨立視窗完成，不依賴主介面。
 
 🐧 **Linux**：當前不打包、不發布；僅保留原始碼編譯與 CI 測試。執行個體功能未在 Linux 真桌面驗收。
 

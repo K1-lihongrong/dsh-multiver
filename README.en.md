@@ -56,6 +56,7 @@ dsh-multiver is a lightweight, portable manager for DeepSeek Harness. It install
 - 🧩 **dsh plugin management** (v0.3.0+): View installed plugins for a version directly in the interface, install/uninstall/check updates, and one-click install community plugins from "Recommended" page (including categorized filtering, starred top, descriptions switching with interface language)
 - 🧹 **Auto-maintenance**: Cleans up orphaned webview cache on startup, regularly recycles pnpm store
 - ⌨️ **Headless CLI**: Subcommand style (v0.3.0+), covering queries (`list` / `info` / `versions` / `env` / `which`), operations (`install` / `uninstall` / `set-default` / `isolate` / `clean`), operations (`doctor` / `maintenance` / `export` / `import` / `run` / `set-root`), and instances (`instance`) etc. 24 commands, supports `--json` (machine-readable), `--dry-run` (preview); all operations can be completed without starting the interface, convenient for scripting
+- 🛟 **Safe mode (v0.4.1+)**: If the main UI cannot start, run `dsh-multiver.exe --safe-mode` to open a standalone rescue window: diagnose, export a redacted diagnostics package, reset config / WebView2 data, or initialize the workspace. Destructive actions move data to `trash/` first and never delete data, change ACLs, or remove the exe automatically. See [User Manual · Safe Mode](docs/使用手册.en.md#s101).
 
 ## Screenshot
 
@@ -80,6 +81,8 @@ Download from [Releases](https://github.com/K1-lihongrong/dsh-multiver/releases)
 📖 **For complete instructions, see the [User Manual](docs/使用手册.en.md)** — including environment setup, all features, and troubleshooting common issues.
 
 🔍 **Having issues? See the [Log Viewing Guide](docs/问题日志查看指南.md)** — where logs are located, what each records, and how to troubleshoot based on symptoms.
+
+> 🛟 **Main UI won't open?** Safe mode starts automatically after 3 consecutive unclean exits, when the main UI is not ready within 30 seconds, or when the config is corrupted. You can also open it manually with `--safe-mode`; diagnosis and repairs happen in a standalone window.
 
 🐧 **Linux**: Currently not packaged or released; only source compilation and CI tests are retained. The instance feature has not been validated on Linux desktop environments.
 

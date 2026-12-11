@@ -1,6 +1,12 @@
 <script setup>
 import { ref, watch } from "vue";
-import { setRoot, setUseOfficialHome } from "../api/settings.js";
+import {
+  setRoot,
+  setUseOfficialHome,
+  pluginImportPreview,
+  pluginImportApply,
+  pluginImportRollback,
+} from "../api/settings.js";
 import { runMaintenance, setAutoMaintenance } from "../api/scan.js";
 import { exportBackup as exportBackupApi, previewImport, applyImport } from "../api/backup.js";
 import { save, open, ask } from "@tauri-apps/plugin-dialog";
@@ -22,6 +28,11 @@ const { warnSharedHomeEnabled, setWarnSharedHome } = useSharedHomeWarn();
 
 const rootInput = ref("");
 const maintBusy = ref("");
+// v0.4.1：插件导入（官方 desktop/web → 当前 home 的 web profile）
+const importPreview = ref(null);
+const importBusy = ref(false);
+const optDesktopOnly = ref(false);
+const optBridge = ref(true);
 const showAllDirs = ref(false); // 「展开全部」：显示 logs/webview/trash/assets
 
 // state 变化时同步根目录输入框（初始 + 应用后刷新都会走到）
@@ -64,6 +75,55 @@ async function toggleOfficialHome(on) {
     } catch (e) {
       notify("" + e);
     }
+  }
+}
+
+async function openPluginImport() {
+  importBusy.value = true;
+  try {
+    importPreview.value = await pluginImportPreview(optDesktopOnly.value, optBridge.value);
+  } catch (e) {
+    notify("" + e);
+  } finally {
+    importBusy.value = false;
+  }
+}
+
+async function refreshPluginPreview() {
+  if (!importPreview.value) return;
+  await openPluginImport();
+}
+
+async function applyPluginImport() {
+  if (!importPreview.value) return;
+  const ok = await ask(t("paths.pluginImportConfirm"), {
+    title: t("paths.pluginImportPreview"),
+    kind: "warning",
+  });
+  if (!ok) return;
+  importBusy.value = true;
+  try {
+    const res = await pluginImportApply(optDesktopOnly.value, optBridge.value);
+    notify(t("paths.pluginImportDone", { n: res.applied.length }));
+    importPreview.value = null;
+    emit("refresh");
+  } catch (e) {
+    notify("" + e);
+  } finally {
+    importBusy.value = false;
+  }
+}
+
+async function rollbackPluginImport() {
+  importBusy.value = true;
+  try {
+    notify(await pluginImportRollback());
+    importPreview.value = null;
+    emit("refresh");
+  } catch (e) {
+    notify("" + e);
+  } finally {
+    importBusy.value = false;
   }
 }
 
@@ -190,8 +250,32 @@ function fmtTs(sec) {
       />
       <span>{{ t("paths.useOfficialHome") }}</span>
     </label>
-    <div class="maint-rules" style="margin-top: -8px; margin-bottom: 14px;" v-if="state && state.use_official_dsh_home">
-      <div>{{ t("paths.officialHomePath") }}：<code class="inline-path">{{ state.official_home_dir || "~/.dsh" }}</code></div>
+    <div class="maint-rules" style="margin-top: -8px; margin-bottom: 14px;">
+      <div>{{ t("paths.pluginImportHint") }}</div>
+      <div class="field-row" style="margin-top: 8px;">
+        <button class="btn small" :disabled="importBusy" @click="openPluginImport">{{ t("paths.pluginImport") }}</button>
+        <button class="btn small" :disabled="importBusy" @click="rollbackPluginImport">{{ t("paths.pluginImportRollback") }}</button>
+      </div>
+      <div v-if="importPreview" style="margin-top: 10px;">
+        <div><strong>{{ t("paths.pluginImportPreview") }}</strong></div>
+        <div>{{ t("paths.pluginImportTarget") }}：<code class="inline-path">{{ importPreview.target_home }}\profiles\{{ importPreview.target_profile }}</code></div>
+        <div v-if="importPreview.add.length">
+          {{ t("paths.pluginImportAdd", { n: importPreview.add.length }) }}
+          <div v-for="e in importPreview.add" :key="e.name">
+            · {{ e.name }}<span v-if="e.local_link" class="hint"> (link)</span><span v-if="e.desktop_only" class="hint"> (desktop-only)</span>
+          </div>
+        </div>
+        <div v-if="importPreview.skipped_desktop_only.length" class="hint">{{ t("paths.pluginImportSkipped", { n: importPreview.skipped_desktop_only.length }) }}</div>
+        <div v-if="importPreview.already_present.length" class="hint">{{ t("paths.pluginImportAlready", { n: importPreview.already_present.length }) }}</div>
+        <div v-if="importPreview.node_modules_action === 'junction'" class="hint">{{ t("paths.pluginImportNodeModules") }}：<code class="inline-path">{{ importPreview.node_modules_from }}</code></div>
+        <div v-for="w in importPreview.warnings" :key="w" class="hint">{{ w }}</div>
+        <label class="checkbox-row"><input type="checkbox" v-model="optDesktopOnly" @change="refreshPluginPreview" /><span>{{ t("paths.pluginImportDesktopOnly") }}</span></label>
+        <label class="checkbox-row"><input type="checkbox" v-model="optBridge" @change="refreshPluginPreview" /><span>{{ t("paths.pluginImportBridge") }}</span></label>
+        <div class="field-row" style="margin-top: 8px;">
+          <button class="btn primary" :disabled="importBusy || !importPreview.add.length" @click="applyPluginImport">{{ t("paths.pluginImportApply") }}</button>
+          <button class="btn" @click="importPreview = null">{{ t("paths.pluginImportCancel") }}</button>
+        </div>
+      </div>
     </div>
 
     <div class="paths" v-if="state">

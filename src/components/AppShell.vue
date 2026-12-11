@@ -132,7 +132,9 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  flex-wrap: wrap;
+  /* v0.4.1 F-4（GAP-023）：顶栏始终单行，三键不允许被根目录行挤到第二行。 */
+  flex-wrap: nowrap;
+  min-width: 0;
   -webkit-user-select: none;
   user-select: none;
   cursor: default;
@@ -141,12 +143,18 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 16px;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+  flex-wrap: nowrap;
 }
 .window-controls {
   display: flex;
   gap: 2px;
   align-items: center;
+  /* 固定在右上角：不参与收缩，右侧对齐由 margin-left:auto 保证。 */
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 .wc-btn {
   width: 32px;
@@ -170,21 +178,34 @@ onUnmounted(() => {
 .wc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .wc-close:hover { background: var(--danger, #e5484d); color: #fff; }
 .wc-close:active { background: #b83b3f; color: #fff; }
-.brand { display: flex; align-items: center; gap: 10px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 auto; }
 .dot {
   width: 10px; height: 10px; border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 4px var(--accent-glow);
 }
-.brand h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: 0.2px; }
+.brand h1 {
+  font-size: 16px; margin: 0; font-weight: 600; letter-spacing: 0.2px;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .app-version { font-size: 11px; color: var(--text-muted); background: var(--surface-3); padding: 1px 6px; border-radius: 8px; font-weight: 500; }
-.root-line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
-.root-line .label { color: var(--text-muted); }
+.root-line {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--text-3);
+  min-width: 0; flex: 0 1 auto;
+}
+.root-line .label { color: var(--text-muted); flex: 0 0 auto; white-space: nowrap; }
 .root-line code {
   background: var(--surface-2); padding: 3px 8px; border-radius: 5px;
   font-size: 12px; color: var(--text-code); max-width: 420px;
+  min-width: 0; flex: 0 1 auto;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: ui-monospace, Consolas, "Courier New", monospace;
+}
+
+/* v0.4.1 F-4（GAP-023）：窄窗优先保证三键与品牌同一行；根目录行让位。 */
+@media (max-width: 719px) {
+  .root-line { display: none; }
 }
 
 .content {
