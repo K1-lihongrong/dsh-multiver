@@ -4,7 +4,7 @@
 
 ## 新增
 
-- **storages 分流向导（GAP-026 H1）**：路径设置在复用官方 `DSH_HOME` 时读取 `~/.dsh/cordis.patch.yml`，只维护 `# dsh-multiver:storages-split:begin/end` 标记段，先展示 diff；确认后备份到 `<数据根>/backup/cordis-patch-<时间戳>.yml`，临时文件原子替换，无变化时不写盘；支持回滚（先保存当前补丁，再逐字节还原；原先不存在则删除补丁）。0.1.x 等不支持 home 层补丁的版本会提示改用数据隔离。
+- **storages 分流向导（GAP-026 H1）**：路径设置在复用官方 `DSH_HOME` 时读取 `~/.dsh/cordis.patch.yml`，只维护 `# dsh-multiver:storages-split:begin/end` 标记段，先展示 diff；确认后备份到 `<数据根>/backup/cordis-patch-<时间戳>.yml`，临时文件原子替换，无变化时不写盘；支持回滚（先保存当前补丁，再逐字节还原；原先不存在则删除补丁）。已有手工分流补丁（无标记段）时不重复追加、不接管，未分流提示也不误报；0.1.x 等不支持 home 层补丁的版本会提示改用数据隔离。
 - **未分流一次性提示（GAP-026 H3）**：复用官方 home、启动过 ≥2 个版本且补丁未含标记时，主界面顶部显示非阻塞提示条；「去开启分流」打开向导；仅点「不再提示」才写状态文件，仅展示不写文件、不阻塞启动。
 - **可操作健康检查（GAP-027 H2）**：共享 home 体检升级为「原因 / 风险 / 建议 / 动作」清单：重建 web `node_modules` 链接、跳转增量插件导入、回收旧布局 `EBWebView` / 孤立 webview / 闲置共享 home / 回收站（二次确认后移入 trash 或清空）、本地包失效指引、不兼容 bundle 指引（包名/版本/要求范围，不自动卸载）、SenseVoice 大模型检测。
 - **插件导入持续同步（GAP-028 H4 / P3）**：四类分类（新增 / 变更 / 已一致 / 桌面独有跳过）；重复导入幂等，无变化时不重写 `package.json`、不重建链接、不覆盖回滚状态；导入后校验 `node_modules` 可解析性，不可解析列为「需重装」；完成后提示「重启 dsh 或重新打开内嵌窗口后生效」，保留撤销。
@@ -36,8 +36,8 @@
 ## 验证
 
 - `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 干净。
-- `cargo test --lib`：335 passed / 1 ignored（基线 296）；`staged_failures` 4 passed；`contracts` 4 passed / 1 ignored；E2E：91 passed（基线 85）；`check-i18n` 五语 541 keys 无泄漏；`check-commands` 91 个命令契约一致；`pnpm build` 通过。
-- 本地打包 `pnpm tauri build --no-bundle` 成功：`dsh-multiver.exe` **11,723,264 B（11.18 MiB，≤ 12 MB 预算）**，SHA256 `6DCF634F87C1C463D59913A16180E34680B31E6CA2FC811E0F1572115B140A98`；已复制到实机测试根 `E:\.LLM-AGENTS\deepseek-harness\dsh-multiver.exe` 供验收。
+- `cargo test --lib`：336 passed / 1 ignored（基线 296）；`staged_failures` 4 passed；`contracts` 4 passed / 1 ignored；E2E：91 passed（基线 85）；`check-i18n` 五语 541 keys 无泄漏；`check-commands` 91 个命令契约一致；`pnpm build` 通过。
+- 本地打包 `pnpm tauri build --no-bundle` 成功：`dsh-multiver.exe` **11,724,288 B（11.18 MiB，≤ 12 MB 预算）**，SHA256 `B72AFCC5CF678F3228E5C5C5444B16110997D4AB27EC390D5FE9CBF87E3EABDA`；已复制到实机测试根 `E:\.LLM-AGENTS\deepseek-harness\dsh-multiver.exe` 供验收。
 - 发布包 CLI 冒烟：`dsh-multiver.exe version` → `dsh-multiver 0.4.2`；`list` 正确列出测试根版本；GUI 启动 6 秒内主窗口标题 `DSH 版本管理器`、Responding=true，关闭主窗口后进程干净退出。
 - I1 实机 pnpm 验证（pnpm 11.17.0，本地包 + 同一组参数）：`node_modules/.modules.yaml` 为 `nodeLinker: hoisted`；真实 dsh 版本新装与启动回归待用户验收。
 - I2 失败样本验证：用发布二进制 CLI 安装不存在的 9.9.9（指向不可达 registry）→ 退出码 1，`versions/` 为空（无半成品、staging 已清理），`logs/install-9.9.9-*.log` 记录 staging 路径、pnpm 原始错误、各阶段耗时与退出码，错误提示末尾带日志路径。

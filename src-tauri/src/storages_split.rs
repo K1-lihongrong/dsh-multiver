@@ -204,6 +204,19 @@ pub fn has_split_marker(content: &str) -> bool {
     matches!(marker_range(content), Ok(Some(_)))
 }
 
+/// 检测是否已存在「手工写入」的分流补丁（无 dsh-multiver 标记段）：
+/// 例如用户按 v0.4.1 手册手写的 `- id: storage-json` + `DSH_MULTIVER_VERSION` 表达式。
+/// 这类内容属于用户配置：向导不接管、不重复追加、不修改。
+pub fn has_manual_split_patch(content: &str) -> bool {
+    content.contains("id: storage-json")
+        && content.contains("DSH_MULTIVER_VERSION")
+        && content.contains("data/storages/")
+}
+
+/// 有效分流：带标记段，或已有等价的手工分流补丁。
+pub fn has_effective_split(content: &str) -> bool {
+    has_split_marker(content) || has_manual_split_patch(content)
+}
 /// 计算目标内容：只替换带标记段；无标记则在文件末尾追加；其余字节不变。
 fn compute_target(before: &str) -> Result<String, String> {
     let nl = if before.contains("\r\n") {
@@ -438,10 +451,22 @@ pub fn split_preview(
     let exists = patch.exists();
     let before = read_patch(&patch)?;
     let has_marker = marker_range(&before)?.is_some();
-    let after = compute_target(&before)?;
+    let manual_split = !has_marker && has_manual_split_patch(&before);
+    // 已有手工分流补丁时不重复追加（否则会出现两个 storage-json 条目）。
+    let after = if manual_split {
+        before.clone()
+    } else {
+        compute_target(&before)?
+    };
     let changed = after != before;
     let diff = diff_lines(&before, &after);
     let mut warnings = Vec::new();
+    if manual_split {
+        warnings.push(
+            "检测到已有的手工分流补丁（未带 dsh-multiver 标记段）：分流向导不会重复写入或接管它。如需由向导管理，请先手动备份并移除旧条目后再写入。"
+                .to_string(),
+        );
+    }
     if !unsupported.is_empty() {
         warnings.push(format!(
             "以下已安装版本不支持 home 层补丁，请改用数据隔离：{}",
@@ -598,7 +623,7 @@ pub fn guard_status(root: &Path, official_home: Option<&Path>, cfg: &Config) -> 
         let has_marker = official_home
             .map(|h| h.join("cordis.patch.yml"))
             .and_then(|p| std::fs::read_to_string(p).ok())
-            .map(|c| has_split_marker(&c))
+            .map(|c| has_effective_split(&c))
             .unwrap_or(false);
         if has_marker {
             reason = "官方 home 已写入分流标记".to_string();
@@ -820,6 +845,38 @@ mod tests {
         assert!(guard_status(&root, Some(&home), &cfg).show);
         split_apply(&root, Some(&home), &cfg, &versions).unwrap();
         assert!(!guard_status(&root, Some(&home), &cfg).show);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn manual_split_patch_is_preserved_not_duplicated_and_hides_guard() {
+        let root = tmp("manual");
+        let home = official_home(&root);
+        let versions = root.join("versions");
+        let patch = home.join("cordis.patch.yml");
+        let manual = [
+            "# manual patch",
+            "- id: storage-json",
+            "  config:",
+            "    root: !!js \"process.env.DSH_MULTIVER_VERSION ? process.env.DSH_MULTIVER_ROOT + '/data/storages/' + process.env.DSH_MULTIVER_VERSION : dshHomePath('storages')\"",
+            "",
+        ]
+        .join("\n");
+        std::fs::write(&patch, &manual).unwrap();
+        let cfg = cfg_official();
+        let preview = split_preview(&root, Some(&home), &cfg, &versions).unwrap();
+        assert!(!preview.has_marker);
+        assert!(!preview.changed, "已有手工分流补丁时不得重复追加");
+        assert_eq!(preview.after, manual);
+        assert!(preview.warnings.iter().any(|w| w.contains("手工分流补丁")));
+        let msg = split_apply(&root, Some(&home), &cfg, &versions).unwrap();
+        assert!(msg.contains("无需写入"));
+        assert_eq!(std::fs::read_to_string(&patch).unwrap(), manual);
+        record_version_launch(&root, "0.2.1-rc.2");
+        record_version_launch(&root, "0.2.2-rc.5");
+        assert!(
+            !guard_status(&root, Some(&home), &cfg).show,
+            "手工分流已是有效分流，不应提示未分流"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

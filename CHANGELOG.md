@@ -17,7 +17,7 @@
 
 ### 新增
 
-- **storages 分流向导（GAP-026 H1）**：复用官方 `DSH_HOME` 时在路径设置读取 `~/.dsh/cordis.patch.yml`，只维护 `# dsh-multiver:storages-split:begin/end` 标记段，展示行级 diff；写入前备份到 `<数据根>/backup/cordis-patch-<时间戳>.yml`，临时文件原子替换；无变化幂等不写盘；支持回滚（先快照当前补丁，再逐字节还原；原先不存在则删除补丁）。不支持的 0.1.x 已安装版本会提示改用数据隔离。
+- **storages 分流向导（GAP-026 H1）**：复用官方 `DSH_HOME` 时在路径设置读取 `~/.dsh/cordis.patch.yml`，只维护 `# dsh-multiver:storages-split:begin/end` 标记段，展示行级 diff；写入前备份到 `<数据根>/backup/cordis-patch-<时间戳>.yml`，临时文件原子替换；无变化幂等不写盘；支持回滚（先快照当前补丁，再逐字节还原；原先不存在则删除补丁）。已有手工分流补丁（`id: storage-json` + `DSH_MULTIVER_VERSION`，无标记段）时不重复追加也不接管，未分流提示同样不误报；不支持的 0.1.x 已安装版本会提示改用数据隔离。
 - **未分流一次性提示（GAP-026 H3）**：复用官方 home、已启动 ≥2 个不同版本且补丁无标记时，主界面顶部显示非阻塞提示条；「去开启分流」直接打开 H1 向导；仅「不再提示」写 `state/official-home-guard.json`，仅展示不写文件、不阻塞启动。
 - **可操作健康检查（GAP-027 H2）**：共享 home 体检从只读报告升级为清单项（标题 / 分类 / 原因 / 风险 / 建议 / 动作）。检测并处理：未分流、web `node_modules` 悬空/非链接（重建链接）、desktop 有而 web 没有的插件（跳转增量导入）、旧布局 `EBWebView` / 孤立 webview（移入 trash）、闲置共享 home（移入 trash）、回收站体积（清空）、`@local/*` 等失效本地包（只列指引）、不兼容当前 dsh 的 bundle（包名/版本/要求范围，升级或禁用指引，不自动卸载）、SenseVoice 大模型。破坏性动作全部二次确认并优先移入 `trash/` 或 `backup/`。
 - **插件导入持续同步（GAP-028 H4 / P3）**：预览与结果统一分类为新增 / 变更（依赖版本或 bundles 不一致）/ 已一致 / 桌面独有（跳过）；重复导入幂等，无变化时不重写 `package.json`、不重建连接、不覆盖回滚状态；导入后校验 `node_modules` 可解析性，不可解析项列「需重装」；完成后提示「重启 dsh 或重新打开内嵌窗口后生效」，撤销入口保留。

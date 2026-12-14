@@ -503,7 +503,7 @@ pub fn scan_full(
         if let Some(official) = official_home {
             let patch = official.join("cordis.patch.yml");
             let has_marker = std::fs::read_to_string(&patch)
-                .map(|c| crate::storages_split::has_split_marker(&c))
+                .map(|c| crate::storages_split::has_effective_split(&c))
                 .unwrap_or(false);
             let guard = crate::storages_split::guard_status(root, Some(official), cfg);
             if !has_marker && guard.started_versions.len() >= 2 {
