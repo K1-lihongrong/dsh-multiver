@@ -30,6 +30,7 @@ const rootInput = ref("");
 const maintBusy = ref("");
 // v0.4.1：插件导入（官方 desktop/web → 当前 home 的 web profile）
 const importPreview = ref(null);
+const lastImportResult = ref(null);
 const importBusy = ref(false);
 const optDesktopOnly = ref(false);
 const optBridge = ref(true);
@@ -81,6 +82,7 @@ async function toggleOfficialHome(on) {
 async function openPluginImport() {
   importBusy.value = true;
   try {
+    lastImportResult.value = null;
     importPreview.value = await pluginImportPreview(optDesktopOnly.value, optBridge.value);
   } catch (e) {
     notify("" + e);
@@ -104,7 +106,13 @@ async function applyPluginImport() {
   importBusy.value = true;
   try {
     const res = await pluginImportApply(optDesktopOnly.value, optBridge.value);
-    notify(t("paths.pluginImportDone", { n: res.applied.length }));
+    lastImportResult.value = res;
+    if (res.changed === false) {
+      notify(t("paths.pluginImportNoChanges"));
+    } else {
+      const n = Array.isArray(res.applied) ? res.applied.length : 0;
+      notify(t("paths.pluginImportDone", { n }));
+    }
     importPreview.value = null;
     emit("refresh");
   } catch (e) {
@@ -119,6 +127,7 @@ async function rollbackPluginImport() {
   try {
     notify(await pluginImportRollback());
     importPreview.value = null;
+    lastImportResult.value = null;
     emit("refresh");
   } catch (e) {
     notify("" + e);
@@ -265,16 +274,41 @@ function fmtTs(sec) {
             · {{ e.name }}<span v-if="e.local_link" class="hint"> (link)</span><span v-if="e.desktop_only" class="hint"> (desktop-only)</span>
           </div>
         </div>
+        <div v-if="importPreview.change && importPreview.change.length">
+          {{ t("paths.pluginImportChange", { n: importPreview.change.length }) }}
+          <div v-for="e in importPreview.change" :key="e.name">
+            · {{ e.name }}：<span class="hint">{{ e.current_spec || "—" }} → {{ e.spec || "—" }}</span>
+            <span v-if="e.reason" class="hint">（{{ e.reason }}）</span>
+          </div>
+        </div>
         <div v-if="importPreview.skipped_desktop_only.length" class="hint">{{ t("paths.pluginImportSkipped", { n: importPreview.skipped_desktop_only.length }) }}</div>
         <div v-if="importPreview.already_present.length" class="hint">{{ t("paths.pluginImportAlready", { n: importPreview.already_present.length }) }}</div>
+        <div v-if="importPreview.needs_reinstall && importPreview.needs_reinstall.length" class="hint plugin-import-warn">
+          {{ t("paths.pluginImportNeedsReinstall", { n: importPreview.needs_reinstall.length }) }} {{ importPreview.needs_reinstall.join("、") }}
+        </div>
         <div v-if="importPreview.node_modules_action === 'junction'" class="hint">{{ t("paths.pluginImportNodeModules") }}：<code class="inline-path">{{ importPreview.node_modules_from }}</code></div>
         <div v-for="w in importPreview.warnings" :key="w" class="hint">{{ w }}</div>
         <label class="checkbox-row"><input type="checkbox" v-model="optDesktopOnly" @change="refreshPluginPreview" /><span>{{ t("paths.pluginImportDesktopOnly") }}</span></label>
         <label class="checkbox-row"><input type="checkbox" v-model="optBridge" @change="refreshPluginPreview" /><span>{{ t("paths.pluginImportBridge") }}</span></label>
         <div class="field-row" style="margin-top: 8px;">
-          <button class="btn primary" :disabled="importBusy || !importPreview.add.length" @click="applyPluginImport">{{ t("paths.pluginImportApply") }}</button>
+          <button class="btn primary" :disabled="importBusy || !(importPreview.add.length || (importPreview.change && importPreview.change.length) || importPreview.node_modules_action === 'junction')" @click="applyPluginImport">{{ t("paths.pluginImportApply") }}</button>
           <button class="btn" @click="importPreview = null">{{ t("paths.pluginImportCancel") }}</button>
         </div>
+      </div>
+      <div v-if="lastImportResult" class="maint-rules" style="margin-top: 10px;">
+        <div><strong>{{ t("paths.pluginImportResult") }}</strong></div>
+        <div class="hint">
+          {{ t("paths.pluginImportResultSummary", {
+            a: (lastImportResult.added || lastImportResult.applied || []).length,
+            c: (lastImportResult.changed_plugins || []).length,
+            s: (lastImportResult.already_consistent || []).length,
+            k: (lastImportResult.skipped_desktop_only || []).length,
+          }) }}
+        </div>
+        <div v-if="lastImportResult.needs_reinstall && lastImportResult.needs_reinstall.length" class="hint plugin-import-warn">
+          {{ t("paths.pluginImportNeedsReinstall", { n: lastImportResult.needs_reinstall.length }) }} {{ lastImportResult.needs_reinstall.join("、") }}
+        </div>
+        <div class="hint plugin-import-restart">{{ t("paths.pluginImportRestartHint") }}</div>
       </div>
     </div>
 

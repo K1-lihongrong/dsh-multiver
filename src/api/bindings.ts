@@ -859,13 +859,34 @@ export type PluginFailure_Serialize = {
 	log_path: string | null,
 };
 
-export type PluginImportEntry = {
+export type PluginImportEntry = PluginImportEntry_Serialize | PluginImportEntry_Deserialize;
+
+export type PluginImportEntry_Deserialize = {
 	name: string,
+	/**  源 profile 期望的依赖版本；源里只出现在 bundles 时为空。 */
 	spec: string,
 	/**  dependency / bundle / both */
 	kind: string,
 	desktop_only: boolean,
 	local_link: boolean,
+	/**  仅「变更」项有值：当前 web profile 里的依赖版本（若有）。 */
+	current_spec?: string | null,
+	/**  仅「变更」项有值：变更原因（依赖版本不同 / 缺少 bundle 等）。 */
+	reason?: string | null,
+};
+
+export type PluginImportEntry_Serialize = {
+	name: string,
+	/**  源 profile 期望的依赖版本；源里只出现在 bundles 时为空。 */
+	spec: string,
+	/**  dependency / bundle / both */
+	kind: string,
+	desktop_only: boolean,
+	local_link: boolean,
+	/**  仅「变更」项有值：当前 web profile 里的依赖版本（若有）。 */
+	current_spec: string | null,
+	/**  仅「变更」项有值：变更原因（依赖版本不同 / 缺少 bundle 等）。 */
+	reason: string | null,
 };
 
 export type PluginImportPreview = PluginImportPreview_Serialize | PluginImportPreview_Deserialize;
@@ -875,12 +896,20 @@ export type PluginImportPreview_Deserialize = {
 	target_home: string,
 	target_profile: string,
 	source_profiles: string[],
-	add: PluginImportEntry[],
+	/**  新增：源有、web 没有。 */
+	add: PluginImportEntry_Deserialize[],
+	/**  变更：web 已有同名项，但依赖版本不同或尚未加入 profile bundles。 */
+	change: PluginImportEntry_Deserialize[],
+	/**  已一致：依赖版本相同且已在 bundles 中。 */
 	already_present: string[],
 	skipped_desktop_only: string[],
 	local_links: string[],
+	/**  导入后按生效的 node_modules 仍无法解析的依赖（需重装）。 */
+	needs_reinstall: string[],
 	node_modules_action: string,
 	node_modules_from?: string | null,
+	/**  是否有实际改动（新增/变更或需创建 node_modules 链接）。 */
+	will_change: boolean,
 	warnings: string[],
 };
 
@@ -889,17 +918,34 @@ export type PluginImportPreview_Serialize = {
 	target_home: string,
 	target_profile: string,
 	source_profiles: string[],
-	add: PluginImportEntry[],
+	/**  新增：源有、web 没有。 */
+	add: PluginImportEntry_Serialize[],
+	/**  变更：web 已有同名项，但依赖版本不同或尚未加入 profile bundles。 */
+	change: PluginImportEntry_Serialize[],
+	/**  已一致：依赖版本相同且已在 bundles 中。 */
 	already_present: string[],
 	skipped_desktop_only: string[],
 	local_links: string[],
+	/**  导入后按生效的 node_modules 仍无法解析的依赖（需重装）。 */
+	needs_reinstall: string[],
 	node_modules_action: string,
 	node_modules_from: string | null,
+	/**  是否有实际改动（新增/变更或需创建 node_modules 链接）。 */
+	will_change: boolean,
 	warnings: string[],
 };
 
 export type PluginImportResult = {
+	/**  本次实际写入的插件名（新增 + 变更），兼容旧字段。 */
 	applied: string[],
+	added: string[],
+	/**  本次更新的已有插件（版本或 bundles 变化）。 */
+	changed_plugins: string[],
+	already_consistent: string[],
+	skipped_desktop_only: string[],
+	needs_reinstall: string[],
+	/**  是否实际写入。false = 幂等无变化：未重写 package.json、未重建链接、未产生新备份。 */
+	changed: boolean,
 	backup: string,
 	node_modules: string,
 	warnings: string[],
