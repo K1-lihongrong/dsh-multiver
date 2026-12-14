@@ -1,6 +1,6 @@
 # v0.4.1
 
-2026-12-09 发布。本次为「启动防呆 + 安全模式」补丁版：放错目录会给出可读提示，主界面起不来时仍有独立救援入口；同时修复 GAP-025 的启动与磁盘开销问题。
+2026-12-11 发布。本次为「启动防呆 + 安全模式」补丁版：放错目录会给出可读提示，主界面起不来时仍有独立救援入口；同时修复 GAP-025 的启动与磁盘开销问题。
 
 ## 新增
 
@@ -34,7 +34,7 @@
 
 ## 验证
 
-- Rust 单测 295 passed / 1 ignored；`cargo fmt --check` 与 `cargo clippy -D warnings` 通过。
+- Rust 单测 296 passed / 1 ignored；`cargo fmt --check` 与 `cargo clippy -D warnings` 通过。
 - E2E 85 passed（新增插件导入用例）。
 - `pnpm build` 通过。
 - Windows 实机冒烟（debug + release 打包产物）：主窗口正常启动；`--safe-mode` 打开独立安全模式窗口；独立 WebView2 数据目录已创建；release exe 10.85 MB（预算 ≤ 12 MB）。

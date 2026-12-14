@@ -55,7 +55,7 @@ dsh-multiver is a lightweight, portable manager for DeepSeek Harness. It install
 - 🚀 **Desktop shortcuts**: Generate `DSH <version>.lnk` on desktop for any version, double-click to launch corresponding version
 - 🧩 **dsh plugin management** (v0.3.0+): View installed plugins for a version directly in the interface, install/uninstall/check updates, and one-click install community plugins from "Recommended" page (including categorized filtering, starred top, descriptions switching with interface language)
 - 🧹 **Auto-maintenance**: Cleans up orphaned webview cache on startup, regularly recycles pnpm store
-- ⌨️ **Headless CLI**: Subcommand style (v0.3.0+), covering queries (`list` / `info` / `versions` / `env` / `which`), operations (`install` / `uninstall` / `set-default` / `isolate` / `clean`), operations (`doctor` / `maintenance` / `export` / `import` / `run` / `set-root`), and instances (`instance`) etc. 24 commands, supports `--json` (machine-readable), `--dry-run` (preview); all operations can be completed without starting the interface, convenient for scripting
+- ⌨️ **Headless CLI**: Subcommand style (v0.3.0+), covering queries (`list` / `info` / `versions` / `env` / `which`), operations (`install` / `uninstall` / `set-default` / `isolate` / `clean`), maintenance (`doctor` / `maintenance` / `export` / `import` / `run` / `set-root`), and instances (`instance`) etc. 24 commands, supports `--json` (machine-readable), `--dry-run` (preview); all operations can be completed without starting the interface, convenient for scripting
 - 🛟 **Safe mode (v0.4.1+)**: If the main UI cannot start, run `dsh-multiver.exe --safe-mode` to open a standalone rescue window: diagnose, export a redacted diagnostics package, reset config / WebView2 data, or initialize the workspace. Destructive actions move data to `trash/` first and never delete data, change ACLs, or remove the exe automatically. See [User Manual · Safe Mode](docs/使用手册.en.md#s101).
 
 ## Screenshot
@@ -101,7 +101,7 @@ Data is stored by default in the **directory where the exe is located** (`versio
 
 After installation, each version has three launch methods:
 
-- **Run (Embedded Window)**: Opens the dsh Web interface directly within the application (default 1100×760). Each version uses an independent WebView2 data directory (`<data root>/webview/<version>`); long-term accumulated cookies/cache do not pollute each other, and header bloat will not trigger dsh's `431 / Failed to load plugins`. Closing the window automatically terminates the process for that version; running the same version again will first terminate the old instance before reopening.
+- **Run (Embedded Window)**: Opens the dsh Web interface directly within the application (default 1100×760). Each **version + target** uses an independent WebView2 data directory (shared window: `<data root>/webview/<version>/_shared`; instance window: `<data root>/webview/<version>/<instance-id>`); long-term accumulated cookies/cache do not pollute each other, and header bloat will not trigger dsh's `431 / Failed to load plugins`. Closing the window terminates only the dsh process for that target; other instance windows of the same version are unaffected; running the same **target** again focuses the existing window.
 - **Open in Browser**: Launches dsh in a new console window and lets dsh automatically open the system default browser (port fixed at `3080`). If the port is occupied, a dialog will pop up asking you to choose "Switch to Random Port" or cancel; if that version is already running in an embedded window, a dialog will also pop up to confirm whether to open another instance.
 - **Desktop Shortcut**: Clicking the button generates a `DSH <version>.lnk` on the desktop for the current version; double-clicking it launches that version directly—suitable for frequently used versions to place directly on the desktop.
 
@@ -239,7 +239,7 @@ pnpm 10+ defaults to **not executing** build scripts for dependencies, which cau
 
 ## Development
 
-> 📋 **Roadmap for future versions** see [`docs/后续版本路线图.md`](docs/后续版本路线图.md) — complete task list, acceptance criteria, and engineering guidelines for v0.3.7 → v0.4.0.
+> 📋 **Roadmap for future versions** see [`docs/后续版本路线图.md`](docs/后续版本路线图.md) — scope, estimates, acceptance criteria, and engineering guidelines for the current cycle (v0.4.2).
 
 ```bash
 # Install dependencies
