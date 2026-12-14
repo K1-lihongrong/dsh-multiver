@@ -250,15 +250,21 @@ fn read_lines_bytes<R: std::io::Read>(reader: R) -> Vec<Vec<u8>> {
 
 /// pnpm 的公共参数（目录选项 + reporter + 构建开关）。
 ///
-/// 抽成纯函数以便单测锁定两个易回归点：
+/// 抽成纯函数以便单测锁定三个易回归点：
 ///   - 目录选项必须用 `--config.xxx=value`（顶层 `--store-dir` 会报 Unknown option）
 ///   - 必须带 `--reporter=append-only`（默认 reporter 只发开始/完成两条 Progress，
 ///     阶段内 fraction 无从推进，进度会从 4% 直接跳到 90%）
+///   - 必须显式传 `--config.node-linker=hoisted`（pnpm 11 不再从项目 `.npmrc`
+///     读取该 pnpm 专属配置，只写 `.npmrc` 实际会按 isolated 安装）
 fn pnpm_common_args(store_dir: &Path, cache_dir: &Path, state_dir: &Path) -> Vec<String> {
     vec![
         // 注意：pnpm add 不接受顶层 --state-dir（报 Unknown option），
         // 统一改用 --config.xxx=value 形式，既不报错也保持"不污染全局目录"的意图。
         format!("--config.store-dir={}", store_dir.to_string_lossy()),
+        // I1（GAP-030）：pnpm 11.17 实测 `pnpm config get node-linker` 在只有项目
+        // `.npmrc` 时返回 undefined，安装结果 `.modules.yaml` 为 isolated。
+        // `--config.*` 是 pnpm add 接受的显式覆盖形式；保留 `.npmrc` 兼容旧 pnpm。
+        "--config.node-linker=hoisted".to_string(),
         format!("--config.cache-dir={}", cache_dir.to_string_lossy()),
         format!("--config.state-dir={}", state_dir.to_string_lossy()),
         // append-only reporter 比默认多输出下载/写入过程中的中间 Progress 行
@@ -613,6 +619,29 @@ mod read_lines_bytes_tests {
         assert!(
             args.iter().any(|a| a == "--reporter=append-only"),
             "缺少 append-only reporter，进度条会失去阶段内推进：{:?}",
+            args
+        );
+    }
+
+    /// 回归测试（v0.4.2 I1 / GAP-030）：必须显式传 `--config.node-linker=hoisted`。
+    ///
+    /// pnpm 11 起不再从项目 `.npmrc` 读取 `node-linker`，只写 `.npmrc` 实际会按
+    /// isolated 安装（数万硬链接 + 数千 junction）。该参数是 dsh 正常解析依赖的前提。
+    #[test]
+    fn pnpm_args_enable_hoisted_node_linker() {
+        let dir = std::path::Path::new("/tmp/x");
+        let args = pnpm_common_args(dir, dir, dir);
+        assert!(
+            args.iter().any(|a| a == "--config.node-linker=hoisted"),
+            "缺少 --config.node-linker=hoisted（pnpm 11 会按 isolated 安装）：{:?}",
+            args
+        );
+        assert_eq!(
+            args.iter()
+                .filter(|a| a.starts_with("--config.node-linker"))
+                .count(),
+            1,
+            "node-linker 参数应只出现一次：{:?}",
             args
         );
     }
