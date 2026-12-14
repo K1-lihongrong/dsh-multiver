@@ -378,6 +378,21 @@ fn build_plan_for(
     PlanOutcome { target, preview }
 }
 
+/// H2 用：desktop/web 源 profile 中尚未同步到目标 web 的插件名（新增 + 变更），
+/// 与插件导入预览使用同一套分类口径（不含 bridge，不写盘）。
+pub fn pending_import_names(source_home: &Path, target_home: &Path) -> Vec<String> {
+    let out = build_plan_for(source_home, target_home, false, false, None);
+    let mut names: Vec<String> = out
+        .preview
+        .add
+        .iter()
+        .chain(out.preview.change.iter())
+        .map(|e| e.name.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
 fn bridge_spec(manager_dir: &Path) -> Option<String> {
     let home = Dirs::new(Config::load(manager_dir).resolve_root(manager_dir)).home;
     let profile = read_profile(&home, TARGET_PROFILE)?;
@@ -614,7 +629,7 @@ fn restore_backup(target: &Path, backup: &Path) {
 }
 
 #[cfg(windows)]
-fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
     if link.exists() {
         return Ok(());
     }
@@ -634,7 +649,7 @@ fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(target, link).map_err(|e| format!("创建符号链接失败：{e}"))
 }
 

@@ -10,6 +10,7 @@ mod domain;
 mod dsh_adapter;
 mod dsplugins;
 mod envcheck;
+mod home_observability;
 mod install_service;
 mod instances;
 mod jobobj;
@@ -30,6 +31,7 @@ mod safe_mode;
 mod shared_home;
 mod sizecache;
 mod staged;
+mod storages_split;
 mod updater;
 mod versions;
 mod window;
@@ -412,8 +414,21 @@ pub fn run() {
     // v0.2.9 批 2：WebView2 早期检测（必须在 Tauri 初始化前——GUI 本体依赖它）。
     // 缺失时弹 Win32 原生框（不依赖 WebView2）引导安装；用户装完重开即可。
     // 仅在 GUI 路径检测（CLI 不需要 WebView2）。
-    if !runtime::webview2_installed() {
+    // P2：普通启动与 --safe-mode 共用同一决策：缺失时只弹一次原生提示并干净退出，
+    // 不继续初始化、不写入失败计数（避免下次自动进入同样起不来的安全模式）。
+    if runtime::missing_startup_action(runtime::webview2_installed(), safe_active)
+        == runtime::WebView2StartupAction::PromptOnceAndExit
+    {
         runtime::prompt_webview2_missing();
+        safe_mode::state::mark_clean_exit(&root);
+        logging::log_app_error(
+            &root,
+            "startup",
+            &format!(
+                "WebView2 运行时不可用：已提示一次并退出（safe_mode={}，不递归进入安全模式）",
+                safe_active
+            ),
+        );
         std::process::exit(0);
     }
 
@@ -680,6 +695,14 @@ pub fn run() {
                         "安全模式窗口也无法创建，通常是 WebView2 运行时损坏。\n\n{e}\n\n请先修复或重装 Microsoft Edge WebView2 运行时，再重新打开本程序。\n\n数据与日志目录：\n  {}\n",
                         root.display()
                     ));
+                    // P2：安全模式窗口自身都创建失败时，清空失败计数，避免下次又自动进入
+                    // 同样起不来的安全模式（原生提示只弹这一次，随后干净退出）。
+                    safe_mode::state::clear(&root);
+                    logging::log_app_error(
+                        &root,
+                        "safe-mode",
+                        "安全模式窗口创建失败：已重置启动计数并退出，不递归进入安全模式",
+                    );
                     std::process::exit(1);
                 }
             } else if let Err(e) = window::create_main_window(app.handle()) {

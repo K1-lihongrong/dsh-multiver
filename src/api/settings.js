@@ -11,5 +11,11 @@ export const pluginImportPreview = (includeDesktopOnly = null, includeBridge = n
 export const pluginImportApply = (includeDesktopOnly = null, includeBridge = null) =>
   call(commands.plugin_import_apply(includeDesktopOnly, includeBridge));
 export const pluginImportRollback = () => call(commands.plugin_import_rollback());
+// v0.4.2 H1 / H3：storages 分流向导与未分流一次性提示
+export const storagesSplitPreview = () => call(commands.storages_split_preview());
+export const storagesSplitApply = () => call(commands.storages_split_apply());
+export const storagesSplitRollback = () => call(commands.storages_split_rollback());
+export const officialHomeGuard = () => call(commands.official_home_guard());
+export const dismissOfficialHomeGuard = () => call(commands.dismiss_official_home_guard());
 export const setIsolated = (version, isolated) =>
   call(commands.set_isolated(version, isolated));

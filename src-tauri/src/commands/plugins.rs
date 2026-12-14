@@ -733,7 +733,15 @@ pub(crate) fn ds_shared_home_health(
     let sink = ctx.job_sink(app);
     let job = sink.create("health", &version);
     sink.progress(&job, "scanning", 0, None, None);
-    let report = crate::shared_home::scan(&home, &version);
+    let official = crate::paths::official_dsh_home();
+    let report = crate::shared_home::scan_full(
+        &home,
+        &version,
+        &dirs.root,
+        &dirs.versions,
+        &cfg,
+        official.as_deref(),
+    );
     sink.finish(&job, "shared home health scanned", None);
     Ok(report)
 }

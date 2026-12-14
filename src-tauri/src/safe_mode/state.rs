@@ -159,4 +159,52 @@ mod tests {
         assert_eq!(begin(&root), (0, false));
         let _ = std::fs::remove_dir_all(&root);
     }
+    /// P2：主窗口创建失败（Tauri 已启动后退出，未 mark_ready / 未干净退出）
+    /// 每次启动只累计一次失败；连续 3 次后第 4 次自动进入安全模式。
+    #[test]
+    fn main_window_creation_failure_counts_once_per_launch() {
+        let root = tmp("main-window-fail");
+        // 第 1 次启动：begin 先把本次记为 clean_exit=false；随后主窗口创建失败退出。
+        assert_eq!(begin(&root), (0, false));
+        assert!(!load(&root).clean_exit);
+        // 第 2 次启动：只 +1（不会因异常退出额外多计）。
+        assert_eq!(begin(&root), (1, false));
+        assert_eq!(begin(&root), (2, false));
+        assert_eq!(begin(&root), (3, true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// P2：进程在 app_ready 之后被强杀（未走正常退出事件）只计一次失败；
+    /// 下一次启动失败计数为 1，而不是沿用 app_ready 前的旧计数。
+    #[test]
+    fn process_killed_after_app_ready_counts_once() {
+        let root = tmp("killed");
+        begin(&root);
+        mark_ready(&root); // 前端已握手，计数清零，但本次仍处于运行中
+        assert_eq!(load(&root).consecutive_failures, 0);
+        assert!(!load(&root).clean_exit);
+        // 模拟被任务管理器强杀：不调用 mark_clean_exit；下次启动只计 1 次。
+        assert_eq!(begin(&root), (1, false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// P2：安全模式窗口自身创建失败后 lib 会调用 clear()，避免下次又被自动送进
+    /// 同样起不来的安全模式（不递归）。
+    #[test]
+    fn safe_window_failure_clear_prevents_auto_recursion() {
+        let root = tmp("no-recursion");
+        for _ in 0..4 {
+            begin(&root);
+        }
+        assert!(begin(&root).1, "连续失败应触发自动安全模式");
+        // 安全模式窗口创建失败 → clear()（与 lib.rs setup 失败分支一致）
+        clear(&root);
+        assert_eq!(
+            begin(&root),
+            (0, false),
+            "下次应回到普通启动，不再自动进安全模式"
+        );
+        assert!(!begin(&root).1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

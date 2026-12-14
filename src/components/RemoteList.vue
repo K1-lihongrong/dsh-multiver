@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from "vue";
-import { listRemote, clearBroken as clearBrokenApi, installVersion } from "../api/versions.js";
+import { listRemote, clearBroken as clearBrokenApi, installVersion, runVersion } from "../api/versions.js";
 import { listen } from "@tauri-apps/api/event";
 import { useToast } from "../composables/useToast.js";
 import NotesPanel from "./NotesPanel.vue";
@@ -27,6 +27,17 @@ const installStep = ref(0);
 const installTotal = ref(0);
 const installDetail = ref("");
 const installFraction = ref(0);
+// v0.4.2 I4：阶段已用时 / 无进展计时 / 安装完成页与预热入口
+const installDone = ref(null);
+const stageStartedAt = ref(0);
+const lastProgressAt = ref(0);
+const nowTick = ref(0);
+let installClockTimer = null;
+const SLOW_STAGE_SECS = 60;
+const WRITE_STUCK_SECS = 30;
+const PREFERRED_REGISTRY_KEY = "dsh-multiver.preferredRegistry";
+const preferredRegistry = ref("");
+try { preferredRegistry.value = localStorage.getItem(PREFERRED_REGISTRY_KEY) || ""; } catch (_) {}
 // 换源重试弹窗
 const retryOpen = ref(false);
 const retryVersion = ref("");
@@ -190,7 +201,7 @@ async function install(v) {
     return;
   }
 
-  await doInstall(ver, null);
+  await doInstall(ver, undefined);
 }
 
 /// 执行安装（registry 为 null 时用 pnpm 默认源）。
@@ -198,8 +209,19 @@ async function install(v) {
 async function doInstall(ver, registry) {
   loading.value = true;
   installStage.value = t("remote.preparing");
+  installDone.value = null;
+  installStep.value = 0;
+  installDetail.value = "";
+  installFraction.value = 0;
+  displayedPct.value = 0;
+  stageStartedAt.value = Date.now();
+  lastProgressAt.value = Date.now();
+  nowTick.value = Date.now();
+  ensureInstallClock();
+  const effectiveRegistry = registry === undefined ? (preferredRegistry.value || null) : (registry || null);
   try {
-    const msg = await installVersion(ver, registry || null);
+    const msg = await installVersion(ver, effectiveRegistry);
+    installDone.value = { version: ver, warmBusy: false, warmed: false };
     notify(msg);
     emit("refresh");
   } catch (e) {
@@ -210,7 +232,7 @@ async function doInstall(ver, registry) {
     retryKind.value = kind;
     retryVersion.value = ver;
     retryError.value = msg;
-    retryRegistry.value = registry || "https://registry.npmjs.org/";
+    retryRegistry.value = registry || preferredRegistry.value || "https://registry.npmjs.org/";
     retryCustom.value = "";
     if (kind === "network" || kind === "private-package" || kind === "incomplete-version") {
       // 这三类都弹框（换源 / 换版本 / 进阶说明）
@@ -221,6 +243,7 @@ async function doInstall(ver, registry) {
   } finally {
     loading.value = false;
     installStage.value = "";
+    stopInstallClock();
   }
 }
 
@@ -228,18 +251,71 @@ async function doInstall(ver, registry) {
 async function retryInstall() {
   const reg = (retryCustom.value.trim() || retryRegistry.value).trim();
   retryOpen.value = false;
+  if (reg) {
+    preferredRegistry.value = reg;
+    try { localStorage.setItem(PREFERRED_REGISTRY_KEY, reg); } catch (_) {}
+  }
   await doInstall(retryVersion.value, reg || null);
 }
 
+function fmtElapsed(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  if (s < 60) return s + "s";
+  return Math.floor(s / 60) + "m" + String(s % 60).padStart(2, "0") + "s";
+}
+
+function ensureInstallClock() {
+  if (installClockTimer) return;
+  installClockTimer = setInterval(() => { nowTick.value = Date.now(); }, 1000);
+}
+function stopInstallClock() {
+  if (installClockTimer) { clearInterval(installClockTimer); installClockTimer = null; }
+}
+const stageElapsedSec = computed(() => stageStartedAt.value ? Math.max(0, Math.floor((nowTick.value - stageStartedAt.value) / 1000)) : 0);
+const noProgressSec = computed(() => lastProgressAt.value ? Math.max(0, Math.floor((nowTick.value - lastProgressAt.value) / 1000)) : 0);
+const slowRegistryHint = computed(() => (installStep.value === 4 || installStep.value === 5) && noProgressSec.value >= SLOW_STAGE_SECS);
+const writeStuckHint = computed(() => installStep.value === 6 && noProgressSec.value >= WRITE_STUCK_SECS);
+
+/// 记住下次安装/重试使用的源（不中断当前 pnpm）。
+function setPreferredRegistry(value) {
+  preferredRegistry.value = value || "";
+  try { localStorage.setItem(PREFERRED_REGISTRY_KEY, preferredRegistry.value); } catch (_) {}
+  notify(t("remote.preferredSourceSaved"));
+}
+
+/// 可选：用户主动预热启动一次（默认不自动拉起 dsh，避免刚写完文件立刻抢 IO）。
+async function warmUpOnce() {
+  if (!installDone.value || installDone.value.warmBusy || installDone.value.warmed) return;
+  const ver = installDone.value.version;
+  installDone.value = { ...installDone.value, warmBusy: true };
+  try {
+    const msg = await runVersion(ver, null);
+    installDone.value = { ...installDone.value, warmBusy: false, warmed: true };
+    notify(msg);
+  } catch (e) {
+    installDone.value = { ...installDone.value, warmBusy: false };
+    notify("" + e);
+  }
+}
+
+function dismissInstallDone() {
+  installDone.value = null;
+}
 onMounted(async () => {
   // 安装进度事件由本组件消费（进度状态属于这里）
   unlistenProgress = await listen("install-progress", (e) => {
     const p = e.payload;
+    const now = Date.now();
+    const prevStep = installStep.value;
     installStage.value = p.stage || "";
     installStep.value = p.step || 0;
     installTotal.value = p.total || 0;
     installDetail.value = p.detail || "";
     installFraction.value = p.fraction || 0;
+    if (installStep.value !== prevStep || !stageStartedAt.value) stageStartedAt.value = now;
+    lastProgressAt.value = now;
+    nowTick.value = now;
+    ensureInstallClock();
     // 阶段回退时（step 变小）直接把显示值拉到目标，不做反向爬升
     if (progressTarget() < displayedPct.value) displayedPct.value = progressTarget();
     startClimb();
@@ -249,6 +325,7 @@ onMounted(async () => {
 onUnmounted(() => {
   if (unlistenProgress) unlistenProgress();
   stopClimb();
+  stopInstallClock();
 });
 </script>
 
@@ -282,6 +359,36 @@ onUnmounted(() => {
           <span class="prog-count" v-if="installTotal">{{ installStep }}/{{ installTotal }}</span>
         </div>
         <div class="prog-bar"><div class="prog-fill" :style="{ width: progressPct() + '%' }"></div></div>
+        <div class="hint install-elapsed" v-if="installStep">
+          {{ t("remote.installElapsed", { t: fmtElapsed(stageElapsedSec) }) }}
+        </div>
+        <!-- I4：解析/下载阶段长时间无明显进展 → 非阻塞换源提示（不中断当前安装） -->
+        <div v-if="slowRegistryHint" class="install-tip install-tip-warn">
+          <div>{{ t("remote.slowRegistryHint", { s: noProgressSec }) }}</div>
+          <div class="field-row" style="margin-top: 6px; align-items: center;">
+            <label class="hint">{{ t("remote.slowRegistryLabel") }}</label>
+            <select class="input" :value="preferredRegistry" @change="setPreferredRegistry($event.target.value)">
+              <option value="">{{ t("registry.default") }}</option>
+              <option v-for="r in REGISTRIES" :key="r.value" :value="r.value">{{ r.label }}</option>
+            </select>
+          </div>
+        </div>
+        <!-- I3/I4：写入阶段固定高 IO 提醒 + 长时间无进展时的占用程序建议 -->
+        <div v-if="installStep === 6" class="install-tip">{{ t("remote.writeStageHint") }}</div>
+        <div v-if="writeStuckHint" class="install-tip install-tip-warn">{{ t("remote.writeStuckHint", { s: noProgressSec }) }}</div>
+      </div>
+    </div>
+
+    <!-- I4：安装完成页：首次启动预期 + 可选预热启动（用户点击才拉起 dsh） -->
+    <div class="install-done" v-if="installDone">
+      <div class="install-done-head">{{ t("remote.installDoneTitle", { v: installDone.version }) }}</div>
+      <div class="hint">{{ t("remote.installDoneHint") }}</div>
+      <div class="hint" style="margin-top: 4px;">{{ t("remote.warmUpTip") }}</div>
+      <div class="field-row" style="margin-top: 8px;">
+        <button class="btn primary" :disabled="installDone.warmBusy || installDone.warmed" @click="warmUpOnce">
+          {{ installDone.warmed ? t("remote.warmed") : (installDone.warmBusy ? t("remote.warming") : t("remote.warmUp")) }}
+        </button>
+        <button class="btn" @click="dismissInstallDone">{{ t("remote.dismissDone") }}</button>
       </div>
     </div>
 
@@ -461,4 +568,9 @@ pnpm install &amp;&amp; pnpm build</pre>
   white-space: pre-wrap; word-break: break-all;
 }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.install-elapsed { margin-top: 4px; }
+.install-tip { margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--text-3); }
+.install-tip-warn { padding: 6px 8px; border-radius: 6px; background: var(--warn-weak, rgba(210, 153, 34, 0.12)); border: 1px solid var(--warn-border, rgba(210, 153, 34, 0.4)); color: var(--text); }
+.install-done { padding: 10px 14px; margin-bottom: 12px; border-radius: 8px; background: var(--accent-weak-2); border: 1px solid var(--accent-weak-3); }
+.install-done-head { font-weight: 600; margin-bottom: 4px; }
 </style>

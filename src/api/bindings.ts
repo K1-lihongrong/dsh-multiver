@@ -178,6 +178,27 @@ export const commands = {
 	ds_check_updates: (version: string, profile: string) => typedError<DsUpdate[], string>(__TAURI_INVOKE("ds_check_updates", { version, profile })),
 	/**  共享 home 只读体检：扫描 profiles/node_modules 的 junction，报告旧版本/悬空/重复来源。 */
 	ds_shared_home_health: (version: string) => typedError<SharedHomeHealth_Serialize, string>(__TAURI_INVOKE("ds_shared_home_health", { version })),
+	storages_split_preview: () => typedError<StoragesSplitPreview_Serialize, string>(__TAURI_INVOKE("storages_split_preview")),
+	storages_split_apply: () => typedError<string, string>(__TAURI_INVOKE("storages_split_apply")),
+	storages_split_rollback: () => typedError<string, string>(__TAURI_INVOKE("storages_split_rollback")),
+	/**  H3：是否显示「复用官方 home 但未分流」提示条。只读，不写文件。 */
+	official_home_guard: () => __TAURI_INVOKE<OfficialHomeGuard>("official_home_guard"),
+	/**  H3：用户点击「不再提示」后持久化忽略状态。 */
+	dismiss_official_home_guard: () => typedError<string, string>(__TAURI_INVOKE("dismiss_official_home_guard")),
+	/**  重建 profiles/web/node_modules：旧目录/悬空链接先移入 trash，再链接到 desktop。 */
+	ds_health_rebuild_web_node_modules: (version: string) => typedError<string, string>(__TAURI_INVOKE("ds_health_rebuild_web_node_modules", { version })),
+	/**  回收旧布局 EBWebView 或孤立 webview 目录：移入 trash/。 */
+	ds_health_recycle_webview: (target: string) => typedError<string, string>(__TAURI_INVOKE("ds_health_recycle_webview", { target })),
+	/**  复用官方 home 时，将闲置的共享 home 移入 trash/（二次确认后由前端调用）。 */
+	ds_health_recycle_idle_home: () => typedError<string, string>(__TAURI_INVOKE("ds_health_recycle_idle_home")),
+	/**  清空回收站（不可恢复；前端二次确认）。 */
+	ds_health_empty_trash: () => typedError<string, string>(__TAURI_INVOKE("ds_health_empty_trash")),
+	/**  I3：把 SenseVoice 大模型移入 <root>/backup/（可恢复，不删除）。 */
+	ds_health_move_sensevoice_model: (version: string) => typedError<string, string>(__TAURI_INVOKE("ds_health_move_sensevoice_model", { version })),
+	/**  I3：从 backup 恢复 SenseVoice 模型到原路径。 */
+	ds_health_restore_sensevoice_model: () => typedError<string, string>(__TAURI_INVOKE("ds_health_restore_sensevoice_model")),
+	/**  H6：按需扫描各 home 的会话数 / 最近会话时间 / 占用归因（只读目录元数据，带 60s 缓存）。 */
+	scan_home_observability: (force: boolean | null) => typedError<HomeObservability_Serialize, string>(__TAURI_INVOKE("scan_home_observability", { force })),
 	/**  把 pnpm/dsh 原始失败输出分类；`raw` 原样保留。 */
 	ds_classify_plugin_failure: (output: string) => __TAURI_INVOKE<PluginFailure_Serialize>("ds_classify_plugin_failure", { output }),
 	/**  最近 Job 快照，供前端/诊断使用。 */
@@ -469,6 +490,12 @@ export type Diagnostics_Serialize = {
 	recent_errors: string,
 };
 
+export type DiffLine = {
+	/**  same / add / remove */
+	kind: string,
+	text: string,
+};
+
 /**  插件操作结果（安装对话框「完成」页用：name 为新装/变更的依赖名；卸载为 None）。 */
 export type DsActionResult = DsActionResult_Serialize | DsActionResult_Deserialize;
 
@@ -678,11 +705,118 @@ export type HealthIssue_Serialize = {
 	detail: string,
 };
 
+/**  H2 健康检查清单项。 */
+export type HealthItem = HealthItem_Serialize | HealthItem_Deserialize;
+
+/**  H2 健康检查清单项。 */
+export type HealthItem_Deserialize = {
+	/**  稳定标识（用于前端 key 与测试断言）。 */
+	id: string,
+	/**  storages_split / node_modules / plugin_sync / cleanup / local_packages / incompatible / disk_io */
+	category: string,
+	/**  error / warning / info */
+	severity: string,
+	title: string,
+	/**  原因：检测到了什么。 */
+	reason: string,
+	/**  风险：不处理会怎样。 */
+	risk: string,
+	/**  建议：如何修复（含不自动处理的说明）。 */
+	suggestion: string,
+	/**
+	 *  动作 id：open_storages_split / rebuild_node_modules / open_plugin_import / recycle_webview /
+	 *  recycle_idle_home / empty_trash / move_sensevoice_model / restore_sensevoice_model / open_plugin_panel；
+	 *  空字符串表示只展示指引。
+	 */
+	action: string,
+	action_label: string,
+	/**  破坏性动作：前端必须先二次确认。 */
+	secondary: boolean,
+	/**  动作目标（如 webview 相对路径）。 */
+	target?: string | null,
+};
+
+/**  H2 健康检查清单项。 */
+export type HealthItem_Serialize = {
+	/**  稳定标识（用于前端 key 与测试断言）。 */
+	id: string,
+	/**  storages_split / node_modules / plugin_sync / cleanup / local_packages / incompatible / disk_io */
+	category: string,
+	/**  error / warning / info */
+	severity: string,
+	title: string,
+	/**  原因：检测到了什么。 */
+	reason: string,
+	/**  风险：不处理会怎样。 */
+	risk: string,
+	/**  建议：如何修复（含不自动处理的说明）。 */
+	suggestion: string,
+	/**
+	 *  动作 id：open_storages_split / rebuild_node_modules / open_plugin_import / recycle_webview /
+	 *  recycle_idle_home / empty_trash / move_sensevoice_model / restore_sensevoice_model / open_plugin_panel；
+	 *  空字符串表示只展示指引。
+	 */
+	action: string,
+	action_label: string,
+	/**  破坏性动作：前端必须先二次确认。 */
+	secondary: boolean,
+	/**  动作目标（如 webview 相对路径）。 */
+	target: string | null,
+};
+
 export type HealthSummary = {
 	scanned: number,
 	stale: number,
 	dangling: number,
 	duplicate: number,
+};
+
+export type HomeObservability = HomeObservability_Serialize | HomeObservability_Deserialize;
+
+export type HomeObservability_Deserialize = {
+	homes: HomeUsage_Deserialize[],
+	usage: UsageAttribution,
+	scanned_at: number,
+	/**  命中缓存时为 true（不重新扫描磁盘）。 */
+	cached: boolean,
+};
+
+export type HomeObservability_Serialize = {
+	homes: HomeUsage_Serialize[],
+	usage: UsageAttribution,
+	scanned_at: number,
+	/**  命中缓存时为 true（不重新扫描磁盘）。 */
+	cached: boolean,
+};
+
+export type HomeUsage = HomeUsage_Serialize | HomeUsage_Deserialize;
+
+export type HomeUsage_Deserialize = {
+	/**  shared / official / instance */
+	kind: string,
+	id: string,
+	name: string,
+	path: string,
+	present: boolean,
+	/**  sessions/ 下的会话数（只数目录项，不读内容）。 */
+	sessions: number,
+	/**  最近会话时间（unix 秒，取会话目录/文件元数据的修改时间）。 */
+	latest_session_at?: number | null,
+	size_bytes: number,
+};
+
+export type HomeUsage_Serialize = {
+	/**  shared / official / instance */
+	kind: string,
+	id: string,
+	name: string,
+	path: string,
+	present: boolean,
+	/**  sessions/ 下的会话数（只数目录项，不读内容）。 */
+	sessions: number,
+	/**  最近会话时间（unix 秒，取会话目录/文件元数据的修改时间）。 */
+	latest_session_at: number | null,
+	size_bytes: number,
 };
 
 /**  导入预览：读备份文件，返回"将改动的字段"（不应用）。 */
@@ -804,6 +938,13 @@ export type MaintenanceConfig_Serialize = {
 	last_cleanup_at: number | null,
 	/**  上次清理孤立 webview 的条目数。 */
 	last_cleanup_count: number,
+};
+
+export type OfficialHomeGuard = {
+	show: boolean,
+	patch_path: string,
+	started_versions: string[],
+	reason: string,
 };
 
 /**
@@ -1037,14 +1178,62 @@ export type SharedHomeHealth_Deserialize = {
 	home: string,
 	current_version: string,
 	summary: HealthSummary,
+	/**  旧版只读扫描结果（stale / dangling / duplicate 链接），保留兼容。 */
 	issues: HealthIssue_Deserialize[],
+	/**  v0.4.2 H2：可操作清单（检测项 → 原因 / 风险 / 建议 / 动作）。 */
+	items: HealthItem_Deserialize[],
 };
 
 export type SharedHomeHealth_Serialize = {
 	home: string,
 	current_version: string,
 	summary: HealthSummary,
+	/**  旧版只读扫描结果（stale / dangling / duplicate 链接），保留兼容。 */
 	issues: HealthIssue_Serialize[],
+	/**  v0.4.2 H2：可操作清单（检测项 → 原因 / 风险 / 建议 / 动作）。 */
+	items: HealthItem_Serialize[],
+};
+
+export type StoragesSplitPreview = StoragesSplitPreview_Serialize | StoragesSplitPreview_Deserialize;
+
+export type StoragesSplitPreview_Deserialize = {
+	/**  是否适用（仅「复用官方 DSH_HOME」开启且找到 ~/.dsh 时）。 */
+	applicable: boolean,
+	reason: string,
+	patch_path: string,
+	exists: boolean,
+	before: string,
+	after: string,
+	diff: DiffLine[],
+	/**  目标内容是否与当前文件不同；false 表示重复执行幂等，无需写入。 */
+	changed: boolean,
+	has_marker: boolean,
+	can_rollback: boolean,
+	/**  上次应用时保存的原文件备份（仅在文件原先存在时有值）。 */
+	backup_path?: string | null,
+	warnings: string[],
+	/**  不支持 home 层补丁的已安装版本（如 0.1.x），应改用数据隔离。 */
+	unsupported_versions: string[],
+};
+
+export type StoragesSplitPreview_Serialize = {
+	/**  是否适用（仅「复用官方 DSH_HOME」开启且找到 ~/.dsh 时）。 */
+	applicable: boolean,
+	reason: string,
+	patch_path: string,
+	exists: boolean,
+	before: string,
+	after: string,
+	diff: DiffLine[],
+	/**  目标内容是否与当前文件不同；false 表示重复执行幂等，无需写入。 */
+	changed: boolean,
+	has_marker: boolean,
+	can_rollback: boolean,
+	/**  上次应用时保存的原文件备份（仅在文件原先存在时有值）。 */
+	backup_path: string | null,
+	warnings: string[],
+	/**  不支持 home 层补丁的已安装版本（如 0.1.x），应改用数据隔离。 */
+	unsupported_versions: string[],
 };
 
 /**  更新检查结果（前端据此渲染提示）。 */
@@ -1090,6 +1279,16 @@ export type UpdateInfo_Serialize = {
 	sha256: string | null,
 	/**  检查失败原因（成功时为 None）。GUI 显示「检查更新失败」而不是静默当作「无更新」。 */
 	error: string | null,
+};
+
+export type UsageAttribution = {
+	versions_bytes: number,
+	homes_bytes: number,
+	store_bytes: number,
+	webview_bytes: number,
+	shared_home_bytes: number,
+	trash_bytes: number,
+	total_bytes: number,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

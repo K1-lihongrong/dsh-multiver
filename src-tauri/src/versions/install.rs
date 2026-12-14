@@ -1188,7 +1188,7 @@ mod i2_install_logging_tests {
     fn tail_excerpt_caps_and_keeps_tail() {
         let short = "hello";
         assert_eq!(tail_excerpt(short, 10), "hello");
-        let long: String = std::iter::repeat('字').take(50).collect::<String>() + "TAIL";
+        let long: String = "字".repeat(50) + "TAIL";
         let got = tail_excerpt(&long, 10);
         assert!(got.contains("前文已省略"));
         assert!(got.ends_with("TAIL"));

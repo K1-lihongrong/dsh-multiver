@@ -11,6 +11,7 @@ defineProps({
   updating: { type: Boolean, default: false },
   runtimeNeeds: { type: Boolean, default: false },
   runtimeDismissed: { type: Boolean, default: false },
+  officialGuard: { type: Object, default: null },
 });
 defineEmits([
   "go-root-settings",
@@ -22,6 +23,8 @@ defineEmits([
   "prepare-runtime",
   "open-guide",
   "dismiss-runtime",
+  "go-storages-split",
+  "dismiss-official-guard",
 ]);
 </script>
 
@@ -63,6 +66,16 @@ defineEmits([
       </span>
     </div>
 
+    <!-- v0.4.2 H3：复用官方 home、启动过多个版本但未分流时的一次性提示（不阻塞启动） -->
+    <div class="runtime-banner official-guard-banner" v-if="officialGuard && officialGuard.show">
+      <span class="runtime-text">
+        {{ t("officialGuard.banner", { n: (officialGuard.started_versions || []).length, path: officialGuard.patch_path }) }}
+      </span>
+      <span class="runtime-actions">
+        <button class="btn small primary" @click="$emit('go-storages-split')">{{ t("officialGuard.openWizard") }}</button>
+        <button class="btn small" @click="$emit('dismiss-official-guard')">{{ t("officialGuard.dismiss") }}</button>
+      </span>
+    </div>
     <div class="runtime-banner" v-if="runtimeNeeds && !runtimeDismissed">
       <span class="runtime-text">{{ t("runtime.banner") }}</span>
       <span class="runtime-actions">

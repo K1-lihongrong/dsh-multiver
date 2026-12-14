@@ -22,6 +22,7 @@
 mod backup;
 mod config_ops;
 mod env;
+mod health;
 mod instances;
 mod isolated;
 mod launch;
@@ -31,12 +32,14 @@ mod plugins;
 mod safe_mode;
 mod scan;
 mod state;
+mod storages_split;
 mod update;
 mod version;
 
 pub(crate) use backup::*;
 pub(crate) use config_ops::*;
 pub(crate) use env::*;
+pub(crate) use health::*;
 pub(crate) use instances::*;
 pub(crate) use isolated::*;
 pub(crate) use launch::*;
@@ -46,6 +49,7 @@ pub(crate) use plugins::*;
 pub(crate) use safe_mode::*;
 pub(crate) use scan::*;
 pub(crate) use state::*;
+pub(crate) use storages_split::*;
 pub(crate) use update::*;
 pub(crate) use version::*;
 

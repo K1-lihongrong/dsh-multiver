@@ -15,6 +15,10 @@ test("5 语言切换文案正确", async ({ page }) => {
   await langSelect.selectOption("en-US");
   await expect(page.locator(".brand h1")).toHaveText("DSH Version Manager");
 
+  // 切繁體中文
+  await langSelect.selectOption("zh-TW");
+  await expect(page.locator(".brand h1")).toHaveText("DSH 版本管理器");
+
   // 切日本語
   await langSelect.selectOption("ja-JP");
   await expect(page.locator(".brand h1")).toHaveText("DSH バージョンマネージャー");

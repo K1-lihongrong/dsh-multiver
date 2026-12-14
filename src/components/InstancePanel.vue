@@ -12,6 +12,7 @@ import {
   detachInstance,
   scanInstanceSize,
   openInstanceDir,
+  scanHomeObservability,
 } from "../api/instances.js";
 
 const props = defineProps({
@@ -32,6 +33,9 @@ const ordered = computed(() =>
 const orphanCount = computed(() => props.instances.filter((i) => i.orphan).length);
 
 const sizes = ref({});
+// H6：按需扫描的会话数 / 最近时间 / 占用归因（不常驻扫描）
+const obs = ref(null);
+const obsBusy = ref(false);
 const runPick = ref({});
 const editingId = ref("");
 const draft = ref("");
@@ -45,6 +49,28 @@ function runningOn(inst) {
     (x) => x.kind === "instance" && x.instance === inst.id
   );
   return hit ? hit.version : inst.running_on || "";
+}
+function fmtBytes(n) {
+  if (n == null) return "";
+  const mb = n / 1024 / 1024;
+  return mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : mb.toFixed(1) + " MB";
+}
+function fmtDate(sec) {
+  if (!sec) return "";
+  const d = new Date(sec * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+}
+async function loadObservability(force) {
+  if (obsBusy.value) return;
+  obsBusy.value = true;
+  try {
+    obs.value = await scanHomeObservability(!!force);
+  } catch (e) {
+    notify("" + e);
+  } finally {
+    obsBusy.value = false;
+  }
 }
 function sizeText(inst) {
   const n = sizes.value[inst.id];
@@ -163,6 +189,35 @@ async function submitCreate() {
         </div>
       </div>
 
+      <!-- H6：数据可观测轻量版（按需触发 + 缓存；不读会话消息内容） -->
+      <div class="ip-obs">
+        <div class="field-row" style="align-items: center; gap: 8px; flex-wrap: wrap;">
+          <button class="btn small" :disabled="obsBusy" @click="loadObservability(!!obs)">
+            {{ obsBusy ? t("observability.scanning") : (obs ? t("observability.refresh") : t("observability.load")) }}
+          </button>
+          <span class="hint">{{ t("observability.hint") }}</span>
+        </div>
+        <div v-if="obs" class="ip-obs-body">
+          <div class="ip-obs-attrib">
+            {{ t("observability.attribVersions") }} {{ fmtBytes(obs.usage.versions_bytes) }} ·
+            {{ t("observability.attribHomes") }} {{ fmtBytes(obs.usage.homes_bytes) }} ·
+            {{ t("observability.attribStore") }} {{ fmtBytes(obs.usage.store_bytes) }} ·
+            {{ t("observability.attribWebview") }} {{ fmtBytes(obs.usage.webview_bytes) }} ·
+            {{ t("observability.attribSharedHome") }} {{ fmtBytes(obs.usage.shared_home_bytes) }} ·
+            {{ t("observability.attribTrash") }} {{ fmtBytes(obs.usage.trash_bytes) }}
+            <span v-if="obs.cached" class="hint">({{ t("observability.cached") }})</span>
+          </div>
+          <div v-for="h in obs.homes" :key="h.kind + h.id" class="ip-obs-row">
+            <span class="ip-name">{{ h.name }}</span>
+            <span class="hint ip-obs-path" :title="h.path">{{ h.path }}</span>
+            <span class="ip-obs-stat">
+              {{ t("observability.sessions", { n: h.sessions }) }} ·
+              {{ h.latest_session_at ? t("observability.latest", { t: fmtDate(h.latest_session_at) }) : t("observability.noSession") }} ·
+              {{ fmtBytes(h.size_bytes) }}
+            </span>
+          </div>
+        </div>
+      </div>
       <div class="ip-list">
         <div v-if="!ordered.length" class="ip-empty">{{ t("instances.empty") }}</div>
         <div v-for="inst in ordered" :key="inst.id" class="ip-row" :class="{ orphan: inst.orphan }">
@@ -296,4 +351,10 @@ async function submitCreate() {
   padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--panel-bg); color: var(--text-2); font-size: 11px;
 }
+.ip-obs { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.ip-obs-body { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.ip-obs-attrib { font-size: 11px; color: var(--text-3); }
+.ip-obs-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.ip-obs-path { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip-obs-stat { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
 </style>
