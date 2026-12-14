@@ -826,13 +826,24 @@ pub fn run() {
                 std::thread::spawn(move || {
                     let mdir = manager_dir(&app_handle);
                     let mut cfg = Config::load(&mdir);
-                    // 用户关闭了自动维护 → 跳过
-                    if !cfg.maintenance.auto_enabled {
-                        return;
-                    }
                     let root = cfg.resolve_root(&mdir);
                     let dirs = Dirs::new(root.clone());
                     let _ = dirs.ensure();
+
+                    // I2（GAP-031）：无论自动维护开关如何，启动时都清理超过 24h 的
+                    // 安装 staging 残留（低风险兜底；中断安装留下的半成品不会永远占空间）。
+                    let stale_staging = versions::cleanup_stale_staging(&dirs.versions);
+                    if !stale_staging.is_empty() {
+                        logging::log_maintenance(
+                            &root,
+                            &format!("清理超时安装 staging：{:?}", stale_staging),
+                        );
+                    }
+
+                    // 用户关闭了自动维护 → 跳过其余维护
+                    if !cfg.maintenance.auto_enabled {
+                        return;
+                    }
 
                     // 0) 回收站残留：上次卸载 rename 进来、后台没删净的，这里清掉
                     let trashed = maintenance::cleanup_trash(&dirs.trash);

@@ -17,8 +17,8 @@ pub mod size;
 // 部分符号当前 crate 内暂无调用方（如 parse_stage 供整合包分支），仍保留导出。
 #[allow(unused_imports)]
 pub use install::{
-    classify_error, exists, install, parse_stage, uninstall_fast, ProgressEvent, ProgressParser,
-    INSTALL_TOTAL_STEPS,
+    classify_error, cleanup_staging, cleanup_stale_staging, exists, install, parse_stage,
+    uninstall_fast, ProgressEvent, ProgressParser, INSTALL_TOTAL_STEPS, STAGING_MAX_AGE_SECS,
 };
 #[allow(unused_imports)]
 pub use isolated::{clear_home_dir, copy_shared_to_isolated};

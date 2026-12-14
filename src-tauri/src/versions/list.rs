@@ -34,11 +34,15 @@ pub fn list(
             if !path.is_dir() {
                 continue;
             }
+            let version = entry.file_name().to_string_lossy().to_string();
+            // I2：`.` 开头的是安装 staging 半成品（如 `.staging-*`）或隐藏目录，不算已安装版本。
+            if version.starts_with('.') {
+                continue;
+            }
             // 必须含有 node_modules 才算有效版本
             if !path.join("node_modules").exists() {
                 continue;
             }
-            let version = entry.file_name().to_string_lossy().to_string();
             let is_default = default_version == Some(version.as_str());
             let is_isolated = isolated.iter().any(|v| v == &version);
             let installed_at = dir_created_date(&path);

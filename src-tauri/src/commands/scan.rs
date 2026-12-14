@@ -350,9 +350,17 @@ pub(crate) async fn run_maintenance(
             );
             // 同时清空「回收站」残留（卸载时 rename 进来的，后台可能未删净）
             let trashed = maintenance::cleanup_trash(&dirs.trash);
+            // I2：顺手清理超时 staging 半成品
+            let stale_staging = versions::cleanup_stale_staging(&dirs.versions);
             let mut s = format!("已清理孤立缓存 {} 项", removed.len());
             if trashed > 0 {
                 s.push_str(&format!("；已清空回收站 {} 项", trashed));
+            }
+            if !stale_staging.is_empty() {
+                s.push_str(&format!(
+                    "；已清理超时安装临时目录 {} 项",
+                    stale_staging.len()
+                ));
             }
             parts.push(s);
         }
