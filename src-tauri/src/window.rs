@@ -54,7 +54,7 @@ pub(crate) fn parse_safe_mode(args: &[String]) -> bool {
 ///
 /// 为什么改成程序化创建：tauri.conf.json 里主窗口是 `"create": false`。
 /// 安全模式需要「主窗口一次都不创建」，否则主 WebView2 缓存损坏时进程在
-/// 初始化阶段就失败，兜底窗口没机会出现（路线图 §10.6）。
+/// 初始化阶段就失败，兜底窗口没机会出现（开发缺口 GAP-024）。
 pub(crate) fn create_main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
     let config = app
         .config()

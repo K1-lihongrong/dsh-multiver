@@ -1,7 +1,7 @@
 //! 安全模式窗口（S-2）：独立窗口 + 独立 WebView2 数据目录 + 静态页。
 //!
 //! 为什么必须独立 `data_directory`：主窗口缓存损坏时，兜底窗口不能复用同一份缓存，
-//! 否则一起打不开（路线图 §10.6.5）。数据目录放 `<root>/state/safe-mode-webview`，
+//! 否则一起打不开（开发缺口 GAP-024）。数据目录放 `<root>/state/safe-mode-webview`，
 //! 创建失败退回系统临时目录。
 
 use std::time::Duration;

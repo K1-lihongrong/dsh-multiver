@@ -10,7 +10,7 @@
 //! - `diagnose`：诊断信息收集、脱敏、诊断包导出
 //! - `window`：独立安全模式窗口（静态页 + 独立 WebView2 数据目录）
 //!
-//! 设计依据：docs/后续版本路线图.md §10.6、docs/交互设计约定.md §2.15。
+//! 设计依据：docs/开发缺口.md GAP-024、docs/交互设计约定.md §2.15。
 
 pub mod diagnose;
 pub mod repair;
