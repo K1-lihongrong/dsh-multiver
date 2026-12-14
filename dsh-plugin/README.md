@@ -105,7 +105,7 @@ multiver 启动 dsh 时会注入以下环境变量，插件据此判断「谁启
 
 ## tarball 内容
 
-`pnpm pack` 产物包含：`package.json`、`cordis.patch.yml`、`index.js`、`client.js`、`locale/*.json`、`icon.svg`、`README.md`、`install.ps1`、`uninstall.ps1`、`LICENSE`。
+`pnpm pack` 产物包含：`package.json`、`cordis.patch.yml`、`index.js`、`client.js`、`lib/*.js`、`locale/*.json`、`icon.svg`、`README.md`、`install.ps1`、`uninstall.ps1`、`LICENSE`。
 
 `*.tgz` 已加入 `.gitignore`，随 Release 分发，不进仓库。
 
