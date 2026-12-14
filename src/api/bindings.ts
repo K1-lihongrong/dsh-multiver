@@ -115,13 +115,6 @@ export const commands = {
 	is_version_open: (version: string) => __TAURI_INVOKE<boolean>("is_version_open", { version }),
 	/**  是否有该实例的内嵌窗口在运行。 */
 	is_instance_open: (instance: string) => __TAURI_INVOKE<boolean>("is_instance_open", { instance }),
-	/**
-	 *  列出当前有内嵌窗口在运行的版本号。
-	 * 
-	 *  只返回共享窗口的版本号；实例窗口用 list_running_targets。
-	 *  console 启动与终端 dsh 没有进程内记录，不在本命令范围。
-	 */
-	list_running_versions: () => __TAURI_INVOKE<string[]>("list_running_versions"),
 	list_running_targets: () => __TAURI_INVOKE<RunningTarget_Serialize[]>("list_running_targets"),
 	list_instances: () => __TAURI_INVOKE<InstancesView_Serialize>("list_instances"),
 	instance_create: (name: string, attach: string[]) => typedError<string, string>(__TAURI_INVOKE("instance_create", { name, attach })),

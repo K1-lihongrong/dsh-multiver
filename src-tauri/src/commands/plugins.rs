@@ -44,7 +44,7 @@ pub(crate) fn ds_list_plugins(
 ) -> Result<crate::dsplugins::DsPluginList, String> {
     let (cfg, dirs) = ctx.config_dirs();
     let home = crate::paths::resolve_home(&cfg, &dirs, &version);
-    let home_kind = if cfg.isolated_versions.iter().any(|v| v == &version) {
+    let home_kind = if cfg.is_version_isolated(&version) {
         "isolated"
     } else if cfg.use_official_dsh_home && crate::paths::official_dsh_home().is_some() {
         "official"

@@ -853,21 +853,3 @@ pub(crate) fn list_running_targets(ctx: tauri::State<'_, crate::AppCtx>) -> Vec<
     out.sort_by(|a, b| (&a.version, &a.instance, &a.kind).cmp(&(&b.version, &b.instance, &b.kind)));
     out
 }
-
-/// 列出当前有内嵌窗口在运行的版本号。
-///
-/// 只返回共享窗口的版本号；实例窗口用 list_running_targets。
-/// console 启动与终端 dsh 没有进程内记录，不在本命令范围。
-#[tauri::command]
-#[specta::specta]
-pub(crate) fn list_running_versions(ctx: tauri::State<'_, crate::AppCtx>) -> Vec<String> {
-    let mut out: Vec<String> = lock_procs(&ctx.procs)
-        .keys()
-        .filter_map(|k| match k {
-            ProcKey::Shared(v) => Some(v.to_string()),
-            ProcKey::Instance(_) => None,
-        })
-        .collect();
-    out.sort();
-    out
-}

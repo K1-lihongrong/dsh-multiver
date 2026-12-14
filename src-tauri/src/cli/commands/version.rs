@@ -9,10 +9,12 @@ use crate::versions;
 /// `--json` 输出对象数组（含 is_default / isolated / installed_at 等）。
 pub fn cmd_list(json: bool) -> i32 {
     let ctx = load_ctx();
+    // D23：隔离版本从实例表推导，不读只写镜像字段。
+    let isolated = ctx.cfg.isolated_version_names();
     let list = versions::list(
         &ctx.dirs.versions,
         ctx.cfg.default_version.as_deref(),
-        &ctx.cfg.isolated_versions,
+        &isolated,
     );
     if json {
         println!("{}", json_str(&list));
@@ -156,7 +158,7 @@ pub fn cmd_uninstall(version: &str, dry_run: bool, json: bool) -> i32 {
         if ctx.cfg.default_version.as_deref() == Some(version) {
             println!("[dry-run] 注意：这是当前默认版本，卸载后会清除默认设置");
         }
-        if ctx.cfg.isolated_versions.iter().any(|v| v == version) {
+        if ctx.cfg.is_version_isolated(version) {
             println!("[dry-run] 注意：该版本开启了数据隔离，会一并移除隔离标记");
         }
         println!("[dry-run] 未执行任何操作");
@@ -202,10 +204,12 @@ pub fn cmd_info(version: &str, json: bool) -> i32 {
     if !versions::exists(&ctx.dirs.versions, version) {
         return info_fail(json, &format!("版本 {} 未安装", version));
     }
+    // D23：隔离版本从实例表推导，不读只写镜像字段。
+    let isolated = ctx.cfg.isolated_version_names();
     let list = versions::list(
         &ctx.dirs.versions,
         ctx.cfg.default_version.as_deref(),
-        &ctx.cfg.isolated_versions,
+        &isolated,
     );
     let Some(info) = list.iter().find(|v| v.version == version) else {
         return info_fail(json, &format!("版本 {} 未安装", version));

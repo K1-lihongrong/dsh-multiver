@@ -145,10 +145,11 @@ pub fn cmd_doctor(json: bool) -> i32 {
     }));
 
     // 4) 已安装版本数
+    let isolated = ctx.cfg.isolated_version_names();
     let installed = versions::list(
         &ctx.dirs.versions,
         ctx.cfg.default_version.as_deref(),
-        &ctx.cfg.isolated_versions,
+        &isolated,
     );
     items.push(serde_json::json!({
         "name": "已安装版本", "ok": !installed.is_empty(), "critical": false,

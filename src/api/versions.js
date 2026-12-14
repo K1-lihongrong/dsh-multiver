@@ -17,7 +17,6 @@ export const isVersionOpen = (version) =>
   call(commands.is_version_open(version));
 export const isInstanceOpen = (instance) =>
   call(commands.is_instance_open(instance));
-export const listRunningVersions = () => call(commands.list_running_versions());
 export const listRunningTargets = () => call(commands.list_running_targets());
 export const restartVersion = (version, instance = null) =>
   call(commands.restart_version(version, instance));

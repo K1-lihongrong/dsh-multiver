@@ -55,7 +55,6 @@ pub(crate) fn builder() -> Builder<tauri::Wry> {
             crate::commands::show_main_window,
             crate::commands::is_version_open,
             crate::commands::is_instance_open,
-            crate::commands::list_running_versions,
             crate::commands::list_running_targets,
             crate::commands::list_instances,
             crate::commands::instance_create,

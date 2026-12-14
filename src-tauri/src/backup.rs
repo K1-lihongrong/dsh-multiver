@@ -39,11 +39,9 @@ pub struct VersionEntry {
 
 /// 构造备份清单（不写盘）。
 pub fn build_manifest(cfg: &Config, versions_dir: &Path) -> BackupManifest {
-    let list = versions::list(
-        versions_dir,
-        cfg.default_version.as_deref(),
-        &cfg.isolated_versions,
-    );
+    // D23：隔离版本从实例表推导。
+    let isolated = cfg.isolated_version_names();
+    let list = versions::list(versions_dir, cfg.default_version.as_deref(), &isolated);
     let versions = list
         .into_iter()
         .map(|v| {
@@ -165,10 +163,13 @@ pub fn preview_import(
             b.default_version.as_deref().unwrap_or("(无)")
         ));
     }
-    if b.isolated_versions != current.isolated_versions {
+    // D23：比较隔离版本时从各自实例表推导（旧快照已在上方归一化）。
+    let b_isolated = b.isolated_version_names();
+    let current_isolated = current.isolated_version_names();
+    if b_isolated != current_isolated {
         changes.push(format!(
             "隔离版本：{:?} -> {:?}",
-            current.isolated_versions, b.isolated_versions
+            current_isolated, b_isolated
         ));
     }
     if b.use_official_dsh_home != current.use_official_dsh_home {
@@ -216,6 +217,8 @@ pub fn apply_import(file: &Path, current: &mut Config) -> Result<Vec<String>, St
     let manifest: BackupManifest =
         serde_json::from_str(&text).map_err(|e| format!("解析失败：{}", e))?;
     let (b, _notes) = normalize_backup_config(&manifest.config);
+    // 在移动 b 的字段前先推导隔离版本（D23：只认实例表）。
+    let b_isolated = b.isolated_version_names();
 
     let mut applied = Vec::new();
     if b.root_dir != current.root_dir {
@@ -226,9 +229,9 @@ pub fn apply_import(file: &Path, current: &mut Config) -> Result<Vec<String>, St
         applied.push("默认版本".to_string());
         current.default_version = b.default_version;
     }
-    if b.isolated_versions != current.isolated_versions {
+    // D23：隔离版本差异从实例表推导；字段本身只在下方向实例表同步后重算镜像。
+    if b_isolated != current.isolated_version_names() {
         applied.push("隔离版本列表".to_string());
-        current.isolated_versions = b.isolated_versions.clone();
     }
     if b.use_official_dsh_home != current.use_official_dsh_home {
         applied.push("复用官方配置".to_string());
@@ -242,6 +245,8 @@ pub fn apply_import(file: &Path, current: &mut Config) -> Result<Vec<String>, St
     current.selected_target = b.selected_target.clone();
     current.instance_seq = b.instance_seq;
     current.schema_version = CURRENT_SCHEMA_VERSION;
+    // 只写镜像：由刚导入的实例表推导，不信任备份里的旧镜像字段。
+    current.isolated_versions = current.isolated_version_names();
     if instances_changed {
         applied.push("实例表".to_string());
     }
@@ -394,6 +399,53 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         let back: BackupManifest = serde_json::from_str(&text).unwrap();
         assert_eq!(back.versions.len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod d23_backup_mirror_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "dsh-backup-d23-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// D23：导入只认实例表；导入后只写镜像由实例表重算，不被备份里的旧值污染。
+    #[test]
+    fn import_recomputes_mirror_from_instance_table() {
+        let base = tmp("roundtrip");
+        let versions_dir = base.join("versions");
+        std::fs::create_dir_all(versions_dir.join("0.1.0").join("node_modules")).unwrap();
+        let vid = VersionId::new("0.1.0").unwrap();
+        let mut src = Config::default();
+        let id = src.create_instance("A", 0).unwrap();
+        src.attach_instance(&vid, &id).unwrap();
+        // 模拟旧镜像丢失/不同步；实例表才是真源。
+        src.isolated_versions.clear();
+        src.isolated_versions.push("9.9.9".to_string());
+        let file = base.join("backup.json");
+        export_to_file(&src, &versions_dir, &file).unwrap();
+
+        let mut cur = Config::default();
+        let preview = preview_import(&file, &cur, &versions_dir).unwrap();
+        assert!(preview.changes.iter().any(|c| c.contains("隔离版本")));
+        apply_import(&file, &mut cur).unwrap();
+        assert_eq!(cur.version_instances.get(&vid), Some(&vec![id.clone()]));
+        assert_eq!(cur.isolated_versions, vec!["0.1.0".to_string()]);
+        assert!(cur.is_version_isolated("0.1.0"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }
