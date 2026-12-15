@@ -235,7 +235,8 @@ jobs:
           name: DSH 版本管理器 ${{ github.event.inputs.tag || github.ref_name }}
           files: |
             release-assets/dsh-multiver.exe
-            release-assets/*.tgz
+            # download-artifact 会保留 upload-artifact 的相对目录（dsh-plugin/*.tgz）
+            release-assets/**/*.tgz
             release-assets/SHA256SUMS.txt
           body_path: RELEASE_NOTES.md
           draft: false
