@@ -6,10 +6,9 @@ fn main() {
     // prepare 脚本生成真实包（占位文件体积很小，脚本检测到后会自动重建）。
     #[cfg(target_os = "linux")]
     {
-        let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-        let resource = manifest
-            .join("resources")
-            .join("runtime-linux-x64.tar.gz");
+        let manifest =
+            std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+        let resource = manifest.join("resources").join("runtime-linux-x64.tar.gz");
         if !resource.exists() {
             if let Some(parent) = resource.parent() {
                 let _ = std::fs::create_dir_all(parent);
