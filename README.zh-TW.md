@@ -62,6 +62,8 @@ dsh-multiver 是 DeepSeek Harness 的輕量、可攜版本管理器。它可安�
 - 🧭 **storages 分流精靈（v0.4.2+）**：複用官方 `~/.dsh` 時按版本分流 storages——diff 預覽 → 自動備份 → 原子寫入 → 一鍵復原；多版本共用但未分流時給出一次性非阻塞提示
 - 🩺 **可操作健檢（v0.4.2+）**：健檢從唯讀升級為「原因 / 風險 / 建議 / 動作」，支援重建 web 連結、增量外掛匯入、回收舊佈局快取與閒置 home、不相容 bundle 指引、SenseVoice 大模型可逆備份
 - ⚡ **安裝鏈路修復（v0.4.2+）**：顯式 `node-linker=hoisted`、安裝日誌與階段耗時落盤、staging 原子落盤；進度區顯示階段已用時、慢源鏡像提示與寫入期高 IO 提醒，完成頁可選預熱啟動
+- 🐧 **Linux AppImage 回歸（v0.4.3+）**：Ubuntu 22.04 建置的 `dsh-multiver_<版本>_amd64.AppImage`，內建 Node 22 + pnpm；資料根/設定寫入 XDG 使用者目錄，可離線、唯讀掛載啟動；Windows 可攜 exe 仍 ≤ 12 MB
+- 🛠️ **可靠性收尾（v0.4.3+）**：pnpm 加 `--ignore-workspace`；既有手動分流補丁可備份後納管、舊 `~/.dsh/storages` 非空可備份；終端 `dsh` 啟動計入未分流提示；占用標示邏輯大小並補備份/官方 home 歸因；安裝日誌可複製/開啟，預熱按鈕 10s 冷卻
 - 🛟 **安全模式（v0.4.1+）**：主介面起不來時用 `dsh-multiver.exe --safe-mode` 開啟獨立救援視窗，可診斷、匯出已脫敏診斷包、重設設定 / WebView2 快取、初始化工作環境；破壞性動作先移入 `trash/`，不會自動刪資料、改 ACL 或刪 exe。詳見[使用手冊 · 安全模式](docs/使用手册.zh-TW.md#s101)。
 
 ## 截圖
@@ -81,8 +83,9 @@ dsh-multiver 是 DeepSeek Harness 的輕量、可攜版本管理器。它可安�
 | 平台 | 檔案 | 說明 |
 | :--- | :--- | :--- |
 | **Windows** | `dsh-multiver.exe` | 便攜版，放到**普通可寫目錄**雙擊執行（需 WebView2，Win11 及 Win10 1803+ 自帶）。不要放 DSH workspace、`C:\Program Files` 或只讀目錄 |
+| **Linux** | `dsh-multiver_<版本>_amd64.AppImage` | 單檔綠色版，**內建 Node 22 + pnpm**；資料寫入 `~/.local/share/dsh-multiver`（或 `$XDG_DATA_HOME/dsh-multiver`）；需系統支援 AppImage（FUSE） |
 
-> Linux 當前**不打包、不發布**（AppImage/deb 均不提供）；僅保留 CI 編譯與單測。未來條件合適再恢復。
+> Linux 現提供 **AppImage**（內建 Node 22 + pnpm，可離線/唯讀掛載啟動）；deb/rpm 暫不提供。AppImage 官方目錄收錄 PR #10545 待新 Release 後重測。
 
 📖 **完整操作說明見 [使用手冊](docs/使用手册.zh-TW.md)** —— 含環境準備、各項功能、常見問題排查。
 
@@ -90,7 +93,7 @@ dsh-multiver 是 DeepSeek Harness 的輕量、可攜版本管理器。它可安�
 
 > 🛟 **主介面打不開？** 連續 3 次非正常結束、主介面 30 秒未就緒或設定損壞時會自動進入安全模式，也可以隨時手動執行 `--safe-mode`；診斷與修復都在獨立視窗完成，不依賴主介面。
 
-🐧 **Linux**：當前不打包、不發布；僅保留原始碼編譯與 CI 測試。執行個體功能未在 Linux 真桌面驗收。
+🐧 **Linux**：提供 AppImage（內建 Node 22 + pnpm、XDG 資料根）；AppImage 官方目錄 PR #10545 待重測/合併；deb 與 Linux 真桌面多執行個體長期驗收仍待補充（GAP-020）。
 
 ## 快速開始
 
@@ -245,7 +248,7 @@ pnpm 10+ 預設**不執行**依賴的構建腳本，會導致 `ERR_PNPM_IGNORED_
 
 ## 開發
 
-> 📋 **後續版本路線圖**見 [`docs/后续版本路线图.md`](docs/后续版本路线图.md) —— 當前版本（v0.4.2）的範圍、人日、驗收標準與工程守則。
+> 📋 **後續版本路線圖**見 [`docs/后续版本路线图.md`](docs/后续版本路线图.md) —— 當前版本（v0.4.3）的範圍、人日、驗收標準與工程守則。
 
 ```bash
 # 安裝依賴
@@ -257,8 +260,12 @@ pnpm tauri dev
 # Windows：打包便攜版單 exe
 pnpm tauri build --no-bundle
 
-# Linux：僅開發除錯，不打包發布
+# Linux：開發除錯
 pnpm tauri dev
+
+# Linux AppImage（推薦 Ubuntu 22.04）：先準備內建 Node+pnpm，再打包
+bash scripts/prepare-linux-runtime.sh
+pnpm tauri build --bundles appimage
 
 # 重新生成圖標（修改 icon-source.svg 後）
 node gen-icons.mjs
@@ -266,13 +273,13 @@ node gen-icons.mjs
 
 產物位置：
 - Windows：`src-tauri/target/release/dsh-multiver.exe`
-- Linux：不產出發布物（僅 CI 編譯/測試）
+- Linux：`src-tauri/target/release/bundle/appimage/dsh-multiver_<版本>_amd64.AppImage`（內建執行時包，約 180 MB）
 
 ### 環境要求
 
 **執行（使用現成產物）**：
 - Windows：WebView2（Win11 / Win10 1803+ 自帶）
-- Linux：無現成產物；僅原始碼開發/CI 使用 WebKitGTK 4.1 等依賴
+- Linux：AppImage 已內建 Node/pnpm 與執行時庫；原始碼開發/CI 需 WebKitGTK 4.1 等依賴
 
 **開發 / 從原始碼構建**：
 - Node.js `^22.19.0` 或 `>=24.2`
@@ -285,13 +292,13 @@ node gen-icons.mjs
 
 - **外殼**：Tauri 2（Rust）
 - **前端**：Vite 8 + Vue 3
-- **打包**：便攜版單 exe
+- **打包**：Windows 便攜版單 exe；Linux AppImage
 
 ## 已知限制
 
 - 便攜版單 exe 不含 WebView2；Win11 / Win10 1803+ 自帶 UCRT。當前構建**不依賴 VC++ Redistributable**（已用導入表驗證，僅依賴系統 UCRT）；極老系統仍可能需要手動安裝 WebView2
 - 終端 `dsh` 轉發腳本寫入 `%APPDATA%\npm\`，該目錄需在 PATH 中
-- 便攜執行時（Node/pnpm）自動下載**僅 Windows**；Linux 請用系統包管理器安裝 Node.js 與 pnpm
+- 便攜執行時自動下載僅 Windows 按需進行；Linux AppImage 內建 Node 22 + pnpm，首次安裝/啟動時按需解壓到 `<資料根>/tools/`
 - pnpm 需 **10+**：allowBuilds 構建腳本審批依賴其語法；低於 10 環境檢查會提示升級
 - 安裝 GitHub / Git 來源外掛需要系統 git（環境檢查會提示，非致命）
 - Windows 系統代理會自動用於下載/更新（僅在未設定 HTTP(S)_PROXY 環境變量時）
@@ -300,11 +307,11 @@ node gen-icons.mjs
 - 使用 npm 官方源時，國內下載可能較慢；淘寶鏡像同步滯後，可能出現子包缺失（安裝失敗可換官方源重試）
 - **單執行個體**：重複啟動會聚焦已執行的管理器視窗；版本快捷方式在管理器執行時會在其中打開對應版本的內嵌視窗；CLI 不受影響
 - **macOS 暫未支援**
-- **Linux 當前不打包、不發布**（不提供 AppImage / deb）；僅保留 CI 編譯與單測，真桌面多執行個體驗收暫緩（GAP-020）
+- **Linux 提供 AppImage**（內建 Node/pnpm）；deb/rpm 暫不提供；真桌面多執行個體長期驗收與 AppImage 目錄上架（PR #10545）仍待補充
 
 ## 徵求協助（非 Windows 平台）
 
-本專案主要在 Windows 上開發；Linux 目前**不打包、不發布**（僅保留 CI 編譯/測試），真實 Linux 桌面與 macOS 尚未驗證。
+本專案主要在 Windows 上開發；Linux 已恢復 AppImage 構建，歡迎在更多發行版實測；真實 Linux 桌面多執行個體與 macOS 尚未驗證。
 若你有對應環境，歡迎幫忙實測或適配，詳見 **[徵求協助](docs/征求协助.md)**。
 
 ## 致謝

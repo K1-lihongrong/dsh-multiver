@@ -59,6 +59,8 @@ dsh-multiver is a lightweight, portable manager for DeepSeek Harness. It install
 - 🧭 **Storages split wizard (v0.4.2+)**: When reusing the official `~/.dsh`, give each version its own storages root — diff preview → automatic backup → atomic write → one-click rollback; a one-time non-blocking notice appears when multiple versions share the home without a split marker
 - 🩺 **Actionable health check (v0.4.2+)**: Upgraded from read-only to reason / risk / suggestion / action items, covering web link rebuild, incremental plugin import, legacy cache and idle home cleanup, incompatible bundle guidance, and reversible SenseVoice model backup moves
 - ⚡ **Install pipeline fixes (v0.4.2+)**: explicit `node-linker=hoisted`, on-disk install logs with stage timings, staging directory with atomic finalize (half-built installs are never listed); progress shows stage elapsed time, slow-registry hints and write-stage high-IO warnings, with an optional warm-up launch on completion
+- 🐧 **Linux AppImage restored (v0.4.3+)**: Ubuntu 22.04-built `dsh-multiver_<version>_amd64.AppImage` with bundled Node 22 + pnpm; data/config live in the XDG user directory, so it starts offline from a read-only mount; the Windows portable exe stays ≤ 12 MB
+- 🛠️ **Reliability polish (v0.4.3+)**: `--ignore-workspace` for pnpm installs; existing manual split patches can be adopted after backup; legacy `~/.dsh/storages` is detected and can be backed up; terminal `dsh` launches count toward the split notice; usage shows logical size plus backup/official-home attribution; install logs can be copied/opened and warm-up has a 10s cooldown
 - 🛟 **Safe mode (v0.4.1+)**: If the main UI cannot start, run `dsh-multiver.exe --safe-mode` to open a standalone rescue window: diagnose, export a redacted diagnostics package, reset config / WebView2 data, or initialize the workspace. Destructive actions move data to `trash/` first and never delete data, change ACLs, or remove the exe automatically. See [User Manual · Safe Mode](docs/使用手册.en.md#s101).
 
 ## Screenshot
@@ -78,8 +80,9 @@ Download from [Releases](https://github.com/K1-lihongrong/dsh-multiver/releases)
 | Platform | File | Description |
 | :--- | :--- | :--- |
 | **Windows** | `dsh-multiver.exe` | Portable version, place in a **regular writable directory** and run by double-clicking (requires WebView2, which is included in Win11 and Win10 1803+). Do not place in DSH workspace, `C:\Program Files`, or read-only directories |
+| **Linux** | `dsh-multiver_<version>_amd64.AppImage` | Single-file portable app with **bundled Node 22 + pnpm**; data goes to `~/.local/share/dsh-multiver` (or `$XDG_DATA_HOME/dsh-multiver`); requires AppImage/FUSE support |
 
-> Linux is currently **not packaged or released** (neither AppImage nor deb are provided); only CI builds and unit tests are retained. Packaging will be restored when conditions are suitable in the future.
+> Linux now ships an **AppImage** (bundled Node 22 + pnpm; runs offline from a read-only mount); deb/rpm are not provided. AppImage catalog PR #10545 awaits a retest on the new release.
 
 📖 **For complete instructions, see the [User Manual](docs/使用手册.en.md)** — including environment setup, all features, and troubleshooting common issues.
 
@@ -87,7 +90,7 @@ Download from [Releases](https://github.com/K1-lihongrong/dsh-multiver/releases)
 
 > 🛟 **Main UI won't open?** Safe mode starts automatically after 3 consecutive unclean exits, when the main UI is not ready within 30 seconds, or when the config is corrupted. You can also open it manually with `--safe-mode`; diagnosis and repairs happen in a standalone window.
 
-🐧 **Linux**: Currently not packaged or released; only source compilation and CI tests are retained. The instance feature has not been validated on Linux desktop environments.
+🐧 **Linux**: AppImage provided (bundled Node 22 + pnpm, XDG data root); AppImage catalog PR #10545 awaits retest/merge; deb and long-term Linux desktop multi-instance acceptance remain open (GAP-020).
 
 ## Quick start
 
@@ -242,7 +245,7 @@ pnpm 10+ defaults to **not executing** build scripts for dependencies, which cau
 
 ## Development
 
-> 📋 **Roadmap for future versions** see [`docs/后续版本路线图.md`](docs/后续版本路线图.md) — scope, estimates, acceptance criteria, and engineering guidelines for the current cycle (v0.4.2).
+> 📋 **Roadmap for future versions** see [`docs/后续版本路线图.md`](docs/后续版本路线图.md) — scope, estimates, acceptance criteria, and engineering guidelines for the current cycle (v0.4.3).
 
 ```bash
 # Install dependencies
@@ -254,8 +257,12 @@ pnpm tauri dev
 # Windows: build portable single exe
 pnpm tauri build --no-bundle
 
-# Linux: development/debugging only, no packaging
+# Linux: development/debugging
 pnpm tauri dev
+
+# Linux AppImage (Ubuntu 22.04 recommended): prepare bundled Node+pnpm, then bundle
+bash scripts/prepare-linux-runtime.sh
+pnpm tauri build --bundles appimage
 
 # Regenerate icons (after modifying icon-source.svg)
 node gen-icons.mjs
@@ -263,13 +270,13 @@ node gen-icons.mjs
 
 Output location:
 - Windows: `src-tauri/target/release/dsh-multiver.exe`
-- Linux: no release artifacts produced (CI build/test only)
+- Linux: `src-tauri/target/release/bundle/appimage/dsh-multiver_<version>_amd64.AppImage` (bundled runtime, ~180 MB)
 
 ### Environment Requirements
 
 **Run (using pre-built artifacts):**
 - Windows: WebView2 (included in Win11 / Win10 1803+)
-- Linux: no pre-built artifacts; source development/CI uses dependencies like WebKitGTK 4.1
+- Linux: AppImage bundles Node/pnpm and runtime libraries; source development/CI needs WebKitGTK 4.1 etc.
 
 **Development / Build from source:**
 - Node.js `^22.19.0` or `>=24.2`
@@ -282,13 +289,13 @@ Output location:
 
 - **Shell**: Tauri 2 (Rust)
 - **Frontend**: Vite 8 + Vue 3
-- **Packaging**: Portable single exe
+- **Packaging**: Windows portable single exe; Linux AppImage
 
 ## Known Limitations
 
 - The portable single-exe version does not include WebView2; Windows 11 / Windows 10 1803+ includes UCRT. The current build **does not depend on VC++ Redistributable** (verified via import table, relying only on system UCRT); very old systems may still require manual installation of WebView2
 - The terminal `dsh` forwarding script writes to `%APPDATA%\npm\`, which must be in PATH
-- Portable runtime (Node/pnpm) is automatically downloaded **only on Windows**; on Linux, install Node.js and pnpm using the system package manager
+- Portable runtime (Node/pnpm) auto-download applies to Windows on demand only; Linux AppImage bundles Node 22 + pnpm and extracts them into `<data root>/tools/` on first install/launch
 - pnpm requires **10+**: allowBuilds build script approval depends on its syntax; environments below version 10 will be prompted to upgrade
 - Installing plugins from GitHub / Git sources requires system git (environment check will prompt, but is not fatal)
 - Windows system proxy will be automatically used for downloads/updates (only when HTTP(S)_PROXY environment variable is not set)
@@ -297,11 +304,11 @@ Output location:
 - When using the npm official source, downloads may be slow in China; the Taobao mirror may be out of sync, potentially missing sub-packages (if installation fails, try switching to the official source)
 - **Single instance**: restarting multiple times will focus the already running manager window; version shortcuts will open the corresponding embedded window within the manager when it is running; CLI is unaffected
 - **macOS is not yet supported**
-- **Linux is not currently packaged or released** (no AppImage / deb provided); CI compilation and unit tests are retained, but real desktop multi-instance acceptance is deferred (GAP-020)
+- **Linux ships an AppImage** (bundled Node/pnpm); no deb/rpm yet; long-term real desktop multi-instance acceptance and AppImage catalog listing (PR #10545) remain open
 
 ## Seeking Assistance (Non-Windows Platforms)
 
-This project is primarily developed on Windows; Linux is currently **not packaged or released** (only CI compilation/testing is retained). Real Linux desktop and macOS have not yet been verified.
+This project is primarily developed on Windows; Linux AppImage builds are restored, and testing on more distributions is welcome. Real Linux desktop multi-instance use and macOS have not yet been verified.
 If you have the corresponding environment, we welcome you to help with actual testing or adaptation. See **[Seeking Assistance](docs/征求协助.md)** for details.
 
 ## Acknowledgments

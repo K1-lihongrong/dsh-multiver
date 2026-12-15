@@ -59,6 +59,8 @@ dsh-multiver는 DeepSeek Harness를 위한 가볍고 휴대 가능한 버전 관
 - 🧭 **storages 분리 마법사(v0.4.2+)** : 공식 `~/.dsh`를 재사용할 때 버전별 storages로 분리 — diff 미리보기 → 자동 백업 → 원자적 쓰기 → 원클릭 되돌리기. 여러 버전이 분리 없이 공유하면 한 번만 비차단 알림
 - 🩺 **실행 가능한 점검(v0.4.2+)** : 원인 / 위험 / 제안 / 동작으로 확장. web 링크 재생성, 증분 플러그인 가져오기, 구 레이아웃 캐시와 유휴 home 정리, 비호환 bundle 안내, SenseVoice 대형 모델의 복구 가능한 backup 이동 지원
 - ⚡ **설치 경로 수정(v0.4.2+)** : `node-linker=hoisted` 명시, 설치 로그와 단계별 시간 저장, staging에서 원자적 확정(반제품을 설치됨으로 오인하지 않음). 진행에 단계 경과 시간, 느린 미러 안내, 쓰기 단계 고 IO 경고, 완료 화면에 선택적 예열 실행
+- 🐧 **Linux AppImage 복구(v0.4.3+)** : Ubuntu 22.04 에서 빌드한 `dsh-multiver_<version>_amd64.AppImage`. Node 22 + pnpm 내장, 데이터/설정은 XDG 사용자 디렉터리에 저장되어 오프라인·읽기 전용 마운트에서도 시작 가능. Windows 포터블 exe 는 ≤ 12 MB 유지
+- 🛠️ **신뢰성 마무리(v0.4.3+)** : pnpm 에 `--ignore-workspace` 추가; 기존 수동 분리 패치는 백업 후 인수 가능, 기존 `~/.dsh/storages` 가 비어 있지 않으면 경고와 백업 제공; 터미널 `dsh` 실행을 미분리 알림에 집계; 사용량은 논리 크기 표기와 backup/공식 home 내역 추가; 설치 로그 복사/열기, 예열 버튼 10초 쿨다운
 - 🛟 **안전 모드(v0.4.1+)** : 기본 화면이 시작되지 않을 때 `dsh-multiver.exe --safe-mode` 로 독립 복구 창을 엽니다. 진단, 마스킹된 진단 패키지 내보내기, 설정 / WebView2 데이터 초기화, 작업 환경 초기화가 가능합니다. 파괴적 작업은 먼저 `trash/` 로 이동하며 데이터·ACL·exe 를 자동으로 삭제하지 않습니다. 자세한 내용은 [사용 매뉴얼 · 안전 모드](docs/使用手册.ko.md#s101).
 
 ## 스크린샷
@@ -78,8 +80,9 @@ dsh-multiver는 DeepSeek Harness를 위한 가볍고 휴대 가능한 버전 관
 | 플랫폼 | 파일 | 설명 |
 | :--- | :--- | :--- |
 | **Windows** | `dsh-multiver.exe` | **일반 쓰기 가능 디렉토리**에 배치하여 더블 클릭하여 실행합니다 (WebView2 필요, Win11 및 Win10 1803+ 에 기본 제공됨). DSH workspace, `C:\Program Files` 또는 읽기 전용 디렉토리에 배치하지 마세요 |
+| **Linux** | `dsh-multiver_<version>_amd64.AppImage` | 단일 파일 버전, **Node 22 + pnpm 내장**; 데이터는 `~/.local/share/dsh-multiver`(또는 `$XDG_DATA_HOME/dsh-multiver`); AppImage(FUSE) 지원 환경 필요 |
 
-> Linux 는 현재 **패키징 및 배포되지 않습니다** (AppImage/deb 모두 제공되지 않음); CI 컴파일 및 단위 테스트만 유지합니다. 향후 조건이 적절해지면 다시 시작합니다.
+> Linux 는 이제 **AppImage** 를 제공합니다(Node 22 + pnpm 내장, 오프라인/읽기 전용 마운트에서도 시작). deb/rpm 은 제공하지 않습니다. AppImage 공식 디렉터리 PR #10545 는 새 릴리스 후 재테스트 대기 중입니다.
 
 📖 **완전한 작업 설명은 [사용 매뉴얼](docs/使用手册.ko.md)** 에서 확인하세요 — 환경 준비, 각 기능, 일반적인 문제 해결 포함.
 
@@ -87,7 +90,7 @@ dsh-multiver는 DeepSeek Harness를 위한 가볍고 휴대 가능한 버전 관
 
 > 🛟 **기본 화면이 열리지 않나요?** 3 회 연속 비정상 종료, 기본 화면이 30 초 안에 준비되지 않음, 설정 손상 시 안전 모드가 자동으로 열립니다. `--safe-mode` 로 언제든 수동으로 열 수도 있으며, 진단과 복구는 독립 창에서 진행됩니다.
 
-🐧 **Linux**: 현재 패키징 및 배포되지 않습니다; 소스 코드 컴파일 및 CI 테스트만 유지합니다. 인스턴스 기능은 Linux 데스크톱에서 검증되지 않았습니다.
+🐧 **Linux**: AppImage 제공(Node 22 + pnpm 내장, XDG 데이터 루트). AppImage 공식 디렉터리 PR #10545 는 재테스트/병합 대기 중이며, deb 및 Linux 실제 데스크톱 다중 인스턴스 장기 검증은 미완료(GAP-020)입니다.
 
 ## 빠른 시작
 
@@ -242,7 +245,7 @@ pnpm 10+ 는 기본적으로 의존성의 빌드 스크립트를 **실행하지 
 
 ## 개발
 
-> 📋 **다음 버전 로드맵**은 [`docs/后续版本路线图.md`](docs/后续版本路线图.md)에서 확인하실 수 있습니다. — 현재 사이클(v0.4.2)의 범위, 공수, 인수 기준 및 엔지니어링 규칙.
+> 📋 **다음 버전 로드맵**은 [`docs/后续版本路线图.md`](docs/后续版本路线图.md)에서 확인하실 수 있습니다. — 현재 사이클(v0.4.3)의 범위, 공수, 인수 기준 및 엔지니어링 규칙.
 
 ```bash
 # 의존성 설치
@@ -254,8 +257,12 @@ pnpm tauri dev
 # Windows: 포터블 단일 exe 패키징
 pnpm tauri build --no-bundle
 
-# Linux: 개발/디버깅 전용, 패키징 없음
+# Linux: 개발/디버깅
 pnpm tauri dev
+
+# Linux AppImage(Ubuntu 22.04 권장): 내장 Node+pnpm 준비 후 패키징
+bash scripts/prepare-linux-runtime.sh
+pnpm tauri build --bundles appimage
 
 # 아이콘 재생성 (icon-source.svg 수정 후)
 node gen-icons.mjs
@@ -263,13 +270,13 @@ node gen-icons.mjs
 
 생성물 위치:
 - Windows: `src-tauri/target/release/dsh-multiver.exe`
-- Linux: 생성물 없음 (CI 컴파일/테스트 전용)
+- Linux: `src-tauri/target/release/bundle/appimage/dsh-multiver_<version>_amd64.AppImage`(런타임 내장, 약 180 MB)
 
 ### 환경 요구 사항
 
 **실행 (준비된 생성물 사용)**:
 - Windows: WebView2 (Win11 / Win10 1803+ 기본 포함)
-- Linux: 준비된 생성물 없음; 소스 코드 개발/CI 전용으로 WebKitGTK 4.1 등 의존성 사용
+- Linux: AppImage 에 Node/pnpm 과 런타임 라이브러리 내장; 소스 개발/CI 에는 WebKitGTK 4.1 등 필요
 
 **개발 / 소스 코드에서 빌드**:
 - Node.js `^22.19.0` 또는 `>=24.2`
@@ -282,13 +289,13 @@ node gen-icons.mjs
 
 - **셸**: Tauri 2 (Rust)
 - **프론트엔드**: Vite 8 + Vue 3
-- **패키징**: 포터블 단일 exe
+- **패키징**: Windows 포터블 단일 exe; Linux AppImage
 
 ## 알려진 제한 사항
 
 - 포터블 버전 단일 exe 는 WebView2 를 포함하지 않습니다. Win11 / Win10 1803+ 에는 UCRT 가 기본으로 포함되어 있습니다. 현재 빌드는 **VC++ Redistributable 에 의존하지 않습니다**(이미지 테이블로 검증됨, 시스템 UCRT 만 의존); 매우 오래된 시스템에서는 여전히 WebView2 를 수동으로 설치해야 할 수 있습니다
 - 터미널 `dsh` 포워딩 스크립트는 `%APPDATA%\npm\` 에 작성되며, 이 디렉토리는 PATH 에 포함되어야 합니다
-- 포터블 런타임 (Node/pnpm) 은 **Windows 만** 자동으로 다운로드됩니다. Linux 는 시스템 패키지 관리자를 사용하여 Node.js 와 pnpm 을 설치하세요
+- 포터블 런타임(Node/pnpm) 자동 다운로드는 Windows 에서만 필요 시 수행됩니다. Linux AppImage 는 Node 22 + pnpm 을 내장하고 첫 설치/실행 시 `<데이터 루트>/tools/` 에 필요 시 압축 해제합니다
 - pnpm 은 **10+** 를 필요로 합니다: allowBuilds 빌드 스크립트는 그 문법을 승인하며, 10 미만 환경은 업그레이드를 제안합니다
 - GitHub / Git 소스 플러그인을 설치하려면 시스템 git 이 필요합니다 (환경 검사가 제안하지만 치명적이지는 않음)
 - Windows 시스템 프록시는 다운로드/업데이트에 자동으로 사용됩니다 (HTTP(S)_PROXY 환경 변수가 설정되지 않은 경우에만)
@@ -297,11 +304,11 @@ node gen-icons.mjs
 - npm 공식 소스를 사용할 때, 중국 내에서는 다운로드 속도가 느릴 수 있습니다. Taobao 미러는 동기화가 늦어질 수 있으며, 서브패키지가 누락될 수 있습니다 (설치 실패 시 공식 소스로 다시 시도할 수 있습니다)
 - **단일 인스턴스**: 반복 실행 시 실행 중인 관리자 창에 포커스가 이동합니다. 버전 단축방식은 관리자 실행 시 해당 버전의 내장 창을 여는 데 사용됩니다. CLI 는 영향을 받지 않습니다
 - **macOS 는 아직 지원되지 않습니다**
-- **Linux 는 현재 패키징되지 않으며, 배포되지 않습니다**(AppImage / deb 제공 안 함); CI 컴파일 및 단일 테스트만 유지되며, 실제 데스크톱 다중 인스턴스 검수는 연기됩니다 (GAP-020)
+- **Linux 는 AppImage 를 제공**(Node/pnpm 내장); deb/rpm 미제공. 실제 데스크톱 다중 인스턴스 장기 검증과 AppImage 디렉터리 등록(PR #10545)은 미완료
 
 ## 지원 요청 (Windows 외 플랫폼)
 
-이 프로젝트는 주로 Windows 에서 개발되며, Linux 는 현재 **패키징 및 배포되지 않습니다**(CI 빌드/테스트만 유지). 실제 Linux 데스크톱 및 macOS 는 아직 검증되지 않았습니다.
+이 프로젝트는 주로 Windows 에서 개발됩니다. Linux AppImage 빌드가 재개되었으며 더 많은 배포판에서의 실기 검증을 환영합니다. 실제 Linux 데스크톱 다중 인스턴스와 macOS 는 아직 검증되지 않았습니다.
 해당 환경이 있으신 경우, 테스트나 호환성 작업을 도와주시면 감사하겠습니다. 자세한 내용은 **[지원 요청](docs/征求协助.md)** 을 참조하세요.
 
 ## 감사의 말씀

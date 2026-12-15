@@ -71,6 +71,8 @@
 - 🧭 **storages 分流向导（v0.4.2+）**：复用官方 `~/.dsh` 时按版本分流 storages——diff 预览 → 自动备份 → 原子写入 → 一键回滚；多版本共用但未分流时给出一次性非阻塞提示
 - 🩺 **可操作健康检查（v0.4.2+）**：体检从只读升级为「原因 / 风险 / 建议 / 动作」，支持重建 web 链接、增量插件导入、回收旧布局缓存与闲置 home、不兼容 bundle 指引、SenseVoice 大模型可逆移入 backup
 - ⚡ **安装链路修复（v0.4.2+）**：显式 `node-linker=hoisted`、安装日志与阶段耗时落盘、staging 原子落盘（不再误判半成品）；进度区显示阶段已用时、慢源镜像提示与写入期高 IO 提醒，完成页可选预热启动
+- 🐧 **Linux AppImage 恢复发布（v0.4.3+）**：Ubuntu 22.04 构建的 `dsh-multiver_<版本>_amd64.AppImage`，内置 Node 22 + pnpm；数据根/配置统一写入 XDG 用户目录，可离线、只读挂载启动；Windows 便携 exe 仍保持 ≤ 12 MB
+- 🛠️ **可靠性收尾（v0.4.3+）**：pnpm 安装加 `--ignore-workspace` 避免 workspace 误判；已有手工分流补丁可备份后纳管，旧 `~/.dsh/storages` 非空时提示并可备份；终端 `dsh` 启动计入未分流提示；占用标注逻辑大小并补备份/官方 home 归因；安装日志可复制/打开，预热按钮增加 10s 冷却
 - 🛟 **安全模式（v0.4.1+）**：主界面起不来时用 `dsh-multiver.exe --safe-mode` 打开独立救援窗口，可诊断、导出脱敏诊断包、重置配置 / WebView2 缓存、初始化工作环境；破坏性动作先移入 `trash/`，不会自动删数据、改 ACL 或删 exe。详见[使用手册 · 安全模式](docs/使用手册.md#s101)。
 
 ## 截图
@@ -90,8 +92,9 @@
 | 平台 | 文件 | 说明 |
 | :--- | :--- | :--- |
 | **Windows** | `dsh-multiver.exe` | 便携版，放到**普通可写目录**双击运行（需 WebView2，Win11 及 Win10 1803+ 自带）。不要放 DSH workspace、`C:\Program Files` 或只读目录 |
+| **Linux** | `dsh-multiver_<版本>_amd64.AppImage` | 单文件绿色版，**内置 Node 22 + pnpm**；配置/数据写入 `~/.local/share/dsh-multiver`（或 `$XDG_DATA_HOME/dsh-multiver`）；需要系统支持 AppImage（FUSE）运行 |
 
-> Linux 当前**不打包、不发布**（AppImage/deb 均不提供）；仅保留 CI 编译与单测。未来条件合适再恢复。
+> Linux 现提供 **AppImage**（内置运行时，可在离线/只读挂载下启动）；deb/rpm 暂不提供。AppImage 官方目录收录 PR #10545 待新 Release 后重测。
 
 📖 **完整操作说明见 [使用手册](docs/使用手册.md)** —— 含环境准备、各项功能、常见问题排查。
 
@@ -99,7 +102,7 @@
 
 > 🛟 **主界面打不开？** 连续 3 次非正常退出、主界面 30 秒未就绪或配置损坏时会自动进入安全模式，也可以随时手动执行 `--safe-mode`；诊断与修复都在独立窗口完成，不依赖主界面。
 
-🐧 **Linux**：当前不打包、不发布；仅保留源码编译与 CI 测试。实例功能未在 Linux 真桌面验收。
+🐧 **Linux**：提供 AppImage（内置 Node 22 + pnpm、XDG 数据根）；AppImage 官方目录 PR #10545 待重测/合并；deb 与 Linux 真桌面多实例长期验收仍待补充（GAP-020）。
 
 ## 使用
 
@@ -254,7 +257,7 @@ pnpm 10+ 默认**不执行**依赖的构建脚本，会导致 `ERR_PNPM_IGNORED_
 
 ## 开发
 
-> 📋 **后续版本路线图**见 [`docs/后续版本路线图.md`](docs/后续版本路线图.md) —— 当前版本（v0.4.2）的范围、人日、验收标准与工程守则。
+> 📋 **后续版本路线图**见 [`docs/后续版本路线图.md`](docs/后续版本路线图.md) —— 当前版本（v0.4.3）的范围、人日、验收标准与工程守则。
 
 ```bash
 # 安装依赖
@@ -266,8 +269,12 @@ pnpm tauri dev
 # Windows：打包便携版单 exe
 pnpm tauri build --no-bundle
 
-# Linux：仅开发调试，不打包发布
+# Linux：开发调试
 pnpm tauri dev
+
+# Linux AppImage（推荐 Ubuntu 22.04）：先准备内置 Node+pnpm，再打包
+bash scripts/prepare-linux-runtime.sh
+pnpm tauri build --bundles appimage
 
 # 重新生成图标（修改 icon-source.svg 后）
 node gen-icons.mjs
@@ -275,13 +282,13 @@ node gen-icons.mjs
 
 产物位置：
 - Windows：`src-tauri/target/release/dsh-multiver.exe`
-- Linux：不产出发布物（仅 CI 编译/测试）
+- Linux：`src-tauri/target/release/bundle/appimage/dsh-multiver_<版本>_amd64.AppImage`（内置运行时包，体积约 180 MB）
 
 ### 环境要求
 
 **运行（使用现成产物）**：
 - Windows：WebView2（Win11 / Win10 1803+ 自带）
-- Linux：无现成产物；仅源码开发/CI 使用 WebKitGTK 4.1 等依赖
+- Linux：AppImage 已内置 Node/pnpm 与运行时库；源码开发/CI 需 WebKitGTK 4.1 等依赖
 
 **开发 / 从源码构建**：
 - Node.js `^22.19.0` 或 `>=24.2`
@@ -294,13 +301,13 @@ node gen-icons.mjs
 
 - **外壳**：Tauri 2（Rust）
 - **前端**：Vite 8 + Vue 3
-- **打包**：便携版单 exe
+- **打包**：Windows 便携版单 exe；Linux AppImage
 
 ## 已知限制
 
 - 便携版单 exe 不含 WebView2；Win11 / Win10 1803+ 自带 UCRT。当前构建**不依赖 VC++ Redistributable**（已用导入表验证，仅依赖系统 UCRT）；极老系统仍可能需要手动安装 WebView2
 - 终端 `dsh` 转发脚本写入 `%APPDATA%\npm\`，该目录需在 PATH 中
-- 便携运行时（Node/pnpm）自动下载**仅 Windows**；Linux 请用系统包管理器安装 Node.js 与 pnpm
+- 便携运行时（Node/pnpm）自动下载仅在 Windows 按需进行；Linux AppImage 内置 Node 22 + pnpm，在首次安装/启动时按需解压到 `<数据根>/tools/`
 - pnpm 需 **10+**：allowBuilds 构建脚本审批依赖其语法；低于 10 环境检查会提示升级
 - 安装 GitHub / Git 来源插件需要系统 git（环境检查会提示，非致命）
 - Windows 系统代理会自动用于下载/更新（仅在未设置 HTTP(S)_PROXY 环境变量时）
@@ -309,11 +316,11 @@ node gen-icons.mjs
 - 使用 npm 官方源时，国内下载可能较慢；淘宝镜像同步滞后，可能出现子包缺失（安装失败可换官方源重试）
 - **单实例**：重复启动会聚焦已运行的管理器窗口；版本快捷方式在管理器运行时会在其中打开对应版本的内嵌窗口；CLI 不受影响
 - **macOS 暂未支持**
-- **Linux 当前不打包、不发布**（不提供 AppImage / deb）；仅保留 CI 编译与单测，真桌面多实例验收暂缓（GAP-020）
+- **Linux 提供 AppImage**（内置 Node/pnpm）；deb/rpm 暂不提供；真桌面多实例长期验收与 AppImage 目录上架（PR #10545）仍待补充
 
 ## 征求协助（非 Windows 平台）
 
-本项目主要在 Windows 上开发；Linux 当前**不打包、不发布**（仅保留 CI 编译/测试），真实 Linux 桌面与 macOS 尚未验证。
+本项目主要在 Windows 上开发；Linux 已恢复 AppImage 构建，欢迎在更多发行版实测；真实 Linux 桌面多实例与 macOS 尚未验证。
 若你有对应环境，欢迎帮忙实测或适配，详见 **[征求协助](docs/征求协助.md)**。
 
 ## 致谢
