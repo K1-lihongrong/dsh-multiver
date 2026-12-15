@@ -9,7 +9,7 @@ PNPM_VERSION="${PNPM_VERSION:-12.11.2}"
 OUT="src-tauri/resources/runtime-linux-x64.tar.gz"
 TMP=".tmp/runtime-build"
 
-if [ "${SKIP_RUNTIME_REPACK:-}" != "1" ] && [ -f "$OUT" ] && [ "${FORCE_RUNTIME_REPACK:-}" != "1" ]; then
+if [ "${SKIP_RUNTIME_REPACK:-}" != "1" ] && [ -f "$OUT" ] && [ "$(wc -c < "$OUT")" -gt 10000000 ] && [ "${FORCE_RUNTIME_REPACK:-}" != "1" ]; then
   echo "运行时包已存在：$OUT（FORCE_RUNTIME_REPACK=1 可强制重建）"
   ls -lh "$OUT"
   exit 0

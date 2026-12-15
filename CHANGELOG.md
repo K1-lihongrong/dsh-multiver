@@ -30,6 +30,7 @@
 
 - **B1 pnpm workspace 边界**：`pnpm_common_args()` 增加 `--ignore-workspace`，数据根位于 pnpm workspace 内时不再报 `ERR_PNPM_UNEXPECTED_STORE`；单测锁定。
 - **B5 semver 兼容范围**：轻量解析器支持 `x`/`X`/`*` 通配、缺省分量（`1`、`1.2`）、连字符范围（`1.2.3 - 2.3.4`）与部分版本比较符。
+- **Linux 构建期资源占位**：`build.rs` 在缺少 AppImage 运行时包时创建空占位资源，使普通 `cargo test` / `clippy` / 开发构建在 Linux 上不因 `tauri.linux.conf.json` 引用的包不存在而失败；`prepare-linux-runtime.sh` 按文件体积识别占位并重建真实包（>10MB 才跳过）。
 
 ### 文档
 
