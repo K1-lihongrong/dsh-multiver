@@ -263,7 +263,14 @@ pub(crate) fn manager_dir(app: &tauri::AppHandle) -> PathBuf {
 }
 
 /// 同上，但不依赖 AppHandle——供无头 CLI 模式使用。
+///
+/// - Linux AppImage：配置与数据统一放到 XDG 用户数据目录（`~/.local/share/dsh-multiver`），
+///   因为 AppImage 自身的挂载点是只读的。
+/// - 其他平台 / 普通二进制：便携模式，继续使用 exe 所在目录。
 pub(crate) fn manager_dir_plain() -> PathBuf {
+    if paths::is_appimage() {
+        return paths::appimage_data_home_from_env();
+    }
     // 优先使用 exe 所在目录；开发模式下回退到当前工作目录
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
@@ -279,6 +286,11 @@ pub(crate) fn manager_dir_plain() -> PathBuf {
 pub fn run() {
     // 进程启动计时起点（v0.2.13 启动耗时打点）
     PROC_START.set(std::time::Instant::now()).ok();
+
+    // v0.4.3：AppImage 的配置/数据根是 XDG 数据目录，首次启动时需要先创建。
+    if paths::is_appimage() {
+        let _ = std::fs::create_dir_all(paths::appimage_data_home_from_env());
+    }
 
     // v0.4.1 S-4：安全模式修复意图必须在配置加载与 staged 更新之前执行。
     // 此时上一进程的 WebView2 数据、日志与 config.json 锁都已释放。
@@ -326,7 +338,9 @@ pub fn run() {
     // v0.4.1 F-1（GAP-021）：程序目录不可写时，WebView2 初始化会直接失败
     // （0x800700AA / 0x8000FFFF），用户只看到窗口不出现。必须在 Tauri / WebView2
     // 初始化之前探测；失败时用原生对话框说明原因与正确放置位置，然后干净退出。
-    // 仅 GUI 路径执行：CLI 不需要 WebView2，错误由控制台输出。
+    // 仅 Windows 便携 exe 需要这道探测（WebView2 数据目录在 exe 旁）；
+    // Linux / AppImage 的数据根已迁到 XDG 可写目录，不适用「把 exe 移到可写目录」的提示。
+    #[cfg(windows)]
     {
         let mdir = manager_dir_plain();
         if let Err(reason) = placement::probe_writable(&mdir) {

@@ -24,3 +24,6 @@ export const restartVersion = (version, instance = null) =>
 // 兼容 re-export：InstalledList 按版本域导入默认版本 / 隔离开关。
 export { setDefault } from "./app.js";
 export { setIsolated } from "./settings.js";
+
+// v0.4.3：最近一份安装日志路径（供安装进度/完成页打开或复制）
+export const latestInstallLog = () => call(commands.latest_install_log());

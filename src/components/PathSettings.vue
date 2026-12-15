@@ -9,6 +9,7 @@ import {
   storagesSplitPreview,
   storagesSplitApply,
   storagesSplitRollback,
+  storagesBackupLegacy,
 } from "../api/settings.js";
 import { runMaintenance, setAutoMaintenance } from "../api/scan.js";
 import { exportBackup as exportBackupApi, previewImport, applyImport } from "../api/backup.js";
@@ -251,6 +252,22 @@ async function applyStoragesSplit() {
   }
 }
 
+async function backupLegacyStorages() {
+  const ok = await ask(t("paths.storagesLegacyBackupConfirm"), {
+    title: t("paths.storagesSplitTitle"),
+    kind: "info",
+  });
+  if (!ok) return;
+  splitBusy.value = true;
+  try {
+    notify(await storagesBackupLegacy());
+  } catch (e) {
+    notify("" + e);
+  } finally {
+    splitBusy.value = false;
+  }
+}
+
 async function rollbackStoragesSplit() {
   const ok = await ask(t("paths.storagesSplitRollbackConfirm"), {
     title: t("paths.storagesSplitTitle"),
@@ -353,6 +370,7 @@ function fmtTs(sec) {
           <div class="field-row" style="margin-top: 8px; flex-wrap: wrap;">
             <button class="btn primary" v-if="splitPreview.changed" :disabled="splitBusy" @click="applyStoragesSplit">{{ t("paths.storagesSplitApply") }}</button>
             <button class="btn" v-if="splitPreview.can_rollback" :disabled="splitBusy" @click="rollbackStoragesSplit">{{ t("paths.storagesSplitRollback") }}</button>
+            <button class="btn" v-if="splitPreview.legacy_storages_nonempty" :disabled="splitBusy" @click="backupLegacyStorages">{{ t("paths.storagesLegacyBackup") }}</button>
             <button class="btn" @click="splitOpen = false">{{ t("paths.pluginImportCancel") }}</button>
           </div>
         </template>

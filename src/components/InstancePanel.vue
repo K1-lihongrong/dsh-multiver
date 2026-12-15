@@ -196,6 +196,7 @@ async function submitCreate() {
             {{ obsBusy ? t("observability.scanning") : (obs ? t("observability.refresh") : t("observability.load")) }}
           </button>
           <span class="hint">{{ t("observability.hint") }}</span>
+          <span class="hint">{{ t("observability.logicalHint") }}</span>
         </div>
         <div v-if="obs" class="ip-obs-body">
           <div class="ip-obs-attrib">
@@ -204,6 +205,9 @@ async function submitCreate() {
             {{ t("observability.attribStore") }} {{ fmtBytes(obs.usage.store_bytes) }} ·
             {{ t("observability.attribWebview") }} {{ fmtBytes(obs.usage.webview_bytes) }} ·
             {{ t("observability.attribSharedHome") }} {{ fmtBytes(obs.usage.shared_home_bytes) }} ·
+            {{ t("observability.attribOfficialHome") }} {{ fmtBytes(obs.usage.official_home_bytes ?? 0) }} ·
+            {{ t("observability.attribBackup") }} {{ fmtBytes(obs.usage.backup_bytes ?? 0) }} ·
+            {{ t("observability.attribModpacks") }} {{ fmtBytes(obs.usage.modpacks_bytes ?? 0) }} ·
             {{ t("observability.attribTrash") }} {{ fmtBytes(obs.usage.trash_bytes) }}
             <span v-if="obs.cached" class="hint">({{ t("observability.cached") }})</span>
           </div>

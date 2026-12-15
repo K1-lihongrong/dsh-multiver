@@ -53,6 +53,8 @@ pub(crate) fn progress(step: usize, detail: String, fraction: f32) -> ProgressEv
 
 /// 安装日志每个版本保留的份数（超出按文件名时间序删最旧）。
 const MAX_INSTALL_LOGS_PER_VERSION: usize = 8;
+/// 全部版本安装日志的总份数上限（按文件名时间序删最旧，防止版本多时无限增长）。
+const MAX_INSTALL_LOGS_TOTAL: usize = 32;
 /// 安装失败时回显给用户的 pnpm 输出上限（字符数）；完整输出始终在安装日志里。
 const MAX_ERROR_OUTPUT_CHARS: usize = 8000;
 /// 启动维护清理超时 staging 的阈值：24 小时。
@@ -109,6 +111,48 @@ fn install_log_path(logs_dir: &Path, version: &str) -> PathBuf {
     ))
 }
 
+/// 全局保留最近 `keep` 份 `install-*.log`（跨版本），避免版本多时日志无限堆积。
+fn prune_install_logs_total(logs_dir: &Path, keep: usize) {
+    let Ok(rd) = std::fs::read_dir(logs_dir) else {
+        return;
+    };
+    let mut files: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("install-") && n.ends_with(".log"))
+                .unwrap_or(false)
+        })
+        .collect();
+    if files.len() <= keep {
+        return;
+    }
+    files.sort();
+    let remove = files.len() - keep;
+    for p in files.into_iter().take(remove) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// 最近一份安装日志路径（供 UI「打开/复制安装日志」）。
+pub fn latest_install_log(logs_dir: &Path) -> Option<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(logs_dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("install-") && n.ends_with(".log"))
+                .unwrap_or(false)
+        })
+        .collect();
+    files.sort();
+    files.pop()
+}
+
 /// 安装日志写入器（I2 / GAP-031）。
 ///
 /// 记录 pnpm 原始输出、每个观测到的阶段起止与耗时、退出码与总耗时。
@@ -138,6 +182,7 @@ impl InstallLogger {
             ".log",
             MAX_INSTALL_LOGS_PER_VERSION,
         );
+        prune_install_logs_total(logs_dir, MAX_INSTALL_LOGS_TOTAL);
         let mut logger = Self {
             path,
             file,
@@ -493,6 +538,10 @@ fn pnpm_common_args(store_dir: &Path, cache_dir: &Path, state_dir: &Path) -> Vec
         // `.npmrc` 时返回 undefined，安装结果 `.modules.yaml` 为 isolated。
         // `--config.*` 是 pnpm add 接受的显式覆盖形式；保留 `.npmrc` 兼容旧 pnpm。
         "--config.node-linker=hoisted".to_string(),
+        // v0.4.3：staging 在数据根下，若数据根恰好位于某个 pnpm workspace 内，
+        // pnpm 会把 staging 当 workspace 子项目并因 store 不一致报 ERR_PNPM_UNEXPECTED_STORE。
+        // 版本安装目录是独立目录，不属于任何用户的 workspace。
+        "--ignore-workspace".to_string(),
         format!("--config.cache-dir={}", cache_dir.to_string_lossy()),
         format!("--config.state-dir={}", state_dir.to_string_lossy()),
         // append-only reporter 比默认多输出下载/写入过程中的中间 Progress 行
@@ -981,6 +1030,21 @@ mod read_lines_bytes_tests {
         );
     }
 
+    /// 回归测试（v0.4.3）：必须传 `--ignore-workspace`。
+    ///
+    /// 数据根若位于某个 pnpm workspace 内（例如用户把工具放在 JS 项目目录），
+    /// pnpm 会把 staging 识别成 workspace 子项目并使用错误 store，
+    /// 实测报 ERR_PNPM_UNEXPECTED_STORE。安装目录必须始终独立安装。
+    #[test]
+    fn pnpm_args_ignore_outer_workspace() {
+        let dir = std::path::Path::new("/tmp/x");
+        let args = pnpm_common_args(dir, dir, dir);
+        assert!(
+            args.iter().any(|a| a == "--ignore-workspace"),
+            "缺少 --ignore-workspace（祖先目录有 pnpm-workspace.yaml 时安装会报 ERR_PNPM_UNEXPECTED_STORE）：{:?}",
+            args
+        );
+    }
     /// 回归测试：目录选项必须用 `--config.xxx=value` 形式。
     ///
     /// pnpm add 不接受顶层 `--store-dir` 等（报 Unknown option），
@@ -1220,6 +1284,37 @@ mod i2_install_logging_tests {
         assert!(text.contains("3 启动 pnpm 结束 耗时="));
         assert!(text.contains("4 解析依赖 开始"));
         assert!(text.contains("success=true exit_code=0 total="));
+        let _ = std::fs::remove_dir_all(&logs);
+    }
+    #[test]
+    fn global_install_log_cap_and_latest_path() {
+        let logs = tmp_dir("globalcap");
+        std::fs::create_dir_all(&logs).unwrap();
+        for i in 0..6 {
+            std::fs::write(
+                logs.join(format!("install-0.{i}.0-20260101-000000-000-1.log")),
+                b"x",
+            )
+            .unwrap();
+        }
+        std::fs::write(logs.join("app.log"), b"keep").unwrap();
+        prune_install_logs_total(&logs, 3);
+        let mut names: Vec<String> = std::fs::read_dir(&logs)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 4, "3 份安装日志 + app.log：{names:?}");
+        assert!(names.contains(&"app.log".to_string()));
+        assert_eq!(
+            latest_install_log(&logs)
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
+            "install-0.5.0-20260101-000000-000-1.log"
+        );
         let _ = std::fs::remove_dir_all(&logs);
     }
 }

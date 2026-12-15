@@ -476,11 +476,57 @@ pub fn cmd_run(version: &str, instance: Option<&str>, json: bool) -> i32 {
 /// - `--dry-run`：只报告检测结果（缺什么），不下载
 /// - 正常：下载缺失的便携 Node 到 `<root>/tools/node/`
 pub fn cmd_setup_runtime(dry_run: bool, json: bool) -> i32 {
-    // 便携运行时下载仅 Windows（与 runtime/bundled.rs 的 cfg 门控一致）。
-    // CLI 侧必须显式报错并返回非 0，避免「错误被塞进 msg 当成功」（L-24 实测缺陷）。
+    let ctx = load_ctx();
+    let root = &ctx.dirs.root;
+    // v0.4.3：Linux 不再「仅系统包管理器」——AppImage 可把内置 Node+pnpm 包按需解压到 tools/。
     if !cfg!(windows) {
-        let msg =
-            "便携运行时仅支持 Windows；请用系统包管理器安装 Node.js 与 pnpm（Linux：apt/dnf 等）";
+        let archive = crate::runtime::find_linux_runtime_archive().is_some();
+        let extracted = crate::runtime::bundled_runtime_files_ready(root);
+        if dry_run {
+            if json {
+                println!(
+                    "{}",
+                    json_str(&serde_json::json!({
+                        "dry_run": true,
+                        "supported": true,
+                        "portable_supported": false,
+                        "bundled_runtime_present": archive,
+                        "bundled_runtime_extracted": extracted,
+                    }))
+                );
+            } else if extracted {
+                println!("内置运行时已解压到 {}", root.join("tools").display());
+            } else if archive {
+                println!("检测到内置运行时包（将在 setup-runtime / 首次安装时解压）");
+            } else {
+                println!("未找到内置运行时包；请用系统包管理器安装 Node.js 与 pnpm");
+            }
+            return if extracted || archive { 0 } else { 1 };
+        }
+        let msg = match crate::runtime::ensure_bundled_runtime(root) {
+            Ok(_) if crate::runtime::bundled_runtime_files_ready(root) => {
+                let m = format!("内置运行时已就绪：{}", root.join("tools").display());
+                if json {
+                    println!(
+                        "{}",
+                        json_str(&serde_json::json!({
+                            "supported": true,
+                            "portable_supported": false,
+                            "bundled_runtime": true,
+                            "message": m,
+                        }))
+                    );
+                } else {
+                    println!("{}", m);
+                }
+                return 0;
+            }
+            Ok(_) => {
+                "未找到内置运行时包；请用系统包管理器安装 Node.js 与 pnpm（Linux：apt/dnf 等）"
+                    .to_string()
+            }
+            Err(e) => format!("解压内置运行时失败：{}", e),
+        };
         if json {
             println!(
                 "{}",
@@ -495,8 +541,6 @@ pub fn cmd_setup_runtime(dry_run: bool, json: bool) -> i32 {
         }
         return 1;
     }
-    let ctx = load_ctx();
-    let root = &ctx.dirs.root;
     let sys_node = crate::runtime::system_node_ok();
     let bun_node = crate::runtime::bundled_node_ok(root);
     let sys_pnpm = crate::runtime::system_pnpm_ok();

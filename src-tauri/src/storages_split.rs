@@ -45,6 +45,12 @@ pub struct StoragesSplitPreview {
     pub warnings: Vec<String>,
     /// 不支持 home 层补丁的已安装版本（如 0.1.x），应改用数据隔离。
     pub unsupported_versions: Vec<String>,
+    /// 是否检测到未带标记的手工分流补丁（v0.4.3：写入会将其纳管为带标记段）。
+    pub manual_split: bool,
+    /// 旧共享 storages 目录是否非空（仅提示，不自动迁移/删除）。
+    pub legacy_storages_nonempty: bool,
+    /// 旧共享 storages 目录路径（不存在时为空）。
+    pub legacy_storages_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -216,6 +222,113 @@ pub fn has_manual_split_patch(content: &str) -> bool {
 /// 有效分流：带标记段，或已有等价的手工分流补丁。
 pub fn has_effective_split(content: &str) -> bool {
     has_split_marker(content) || has_manual_split_patch(content)
+}
+/// 扫描顶层 `- id: storage-json` 列表项的字节范围（含该条目及其缩进子行，不含尾部空行）。
+/// 用于把用户手工写入的分流补丁纳管为带标记段；只识别顶层条目，避免误改嵌套结构。
+fn top_level_storage_blocks(content: &str) -> Vec<(usize, usize)> {
+    let mut blocks: Vec<(usize, usize)> = Vec::new();
+    let mut current: Option<(usize, usize)> = None;
+    let mut offset = 0usize;
+    for line in content.split_inclusive('\n') {
+        let raw = line.trim_end_matches(['\r', '\n']);
+        let start = offset;
+        let end = offset + line.len();
+        let is_top_level = !raw.starts_with(' ') && !raw.starts_with('\t');
+        let trimmed = raw.trim_end();
+        let is_storage_item = is_top_level
+            && (trimmed == "- id: storage-json"
+                || trimmed.starts_with("- id: storage-json ")
+                || trimmed.starts_with("- id: storage-json#")
+                || trimmed.starts_with("- id: 'storage-json'")
+                || trimmed.starts_with("- id: \"storage-json\""));
+        if let Some((_, ce)) = current.as_mut() {
+            let indented = raw.starts_with(' ') || raw.starts_with('\t');
+            if indented && !raw.trim().is_empty() {
+                *ce = end;
+            } else if !raw.trim().is_empty() {
+                blocks.push(current.take().unwrap());
+            }
+        }
+        if is_storage_item {
+            current = Some((start, end));
+        }
+        offset = end;
+    }
+    if let Some(b) = current {
+        blocks.push(b);
+    }
+    blocks
+}
+
+/// 手工分流补丁纳管目标：若恰有一个顶层 `- id: storage-json` 条目，替换为带标记段；其余内容原样保留。
+fn adopt_manual_target(before: &str) -> Result<String, String> {
+    let blocks = top_level_storage_blocks(before);
+    if blocks.len() != 1 {
+        return Err(format!(
+            "检测到 {} 个顶层 storage-json 条目，无法自动纳管；请先手动备份并只保留一个",
+            blocks.len()
+        ));
+    }
+    let nl = if before.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let (start, end) = blocks[0];
+    let mut out = String::with_capacity(before.len() + 256);
+    out.push_str(&before[..start]);
+    out.push_str(&split_block(nl));
+    out.push_str(&before[end..]);
+    Ok(out)
+}
+
+fn legacy_storages_dir(official_home: &Path) -> PathBuf {
+    official_home.join("storages")
+}
+
+fn dir_nonempty(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
+}
+
+fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("创建备份目录失败：{e}"))?;
+    for entry in std::fs::read_dir(src).map_err(|e| format!("读取 {} 失败：{e}", src.display()))?
+    {
+        let entry = entry.map_err(|e| format!("读取目录项失败：{e}"))?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let ty = entry
+            .file_type()
+            .map_err(|e| format!("读取类型失败：{e}"))?;
+        if ty.is_dir() {
+            copy_tree(&from, &to)?;
+        } else if ty.is_file() {
+            std::fs::copy(&from, &to).map_err(|e| format!("复制 {} 失败：{e}", from.display()))?;
+        }
+        // 符号链接（如 pnpm 硬链接/链接）不跟随复制，避免把外部文件带进备份或成环。
+    }
+    Ok(())
+}
+
+/// 把旧共享 `~/.dsh/storages` 复制到 `<root>/backup/legacy-storages-<stamp>/`。不删除原目录。
+pub fn backup_legacy_storages(root: &Path, official_home: Option<&Path>) -> Result<String, String> {
+    let Some(official) = official_home else {
+        return Err("未找到官方 DSH 目录（~/.dsh）".to_string());
+    };
+    let src = legacy_storages_dir(official);
+    if !src.is_dir() {
+        return Err(format!("旧 storages 目录不存在：{}", src.display()));
+    }
+    if !dir_nonempty(&src) {
+        return Err("旧 storages 目录为空，无需备份".to_string());
+    }
+    let backup_root = root.join("backup");
+    std::fs::create_dir_all(&backup_root).map_err(|e| format!("创建备份目录失败：{e}"))?;
+    let dst = backup_root.join(format!("legacy-storages-{}", now_stamp()));
+    copy_tree(&src, &dst)?;
+    Ok(format!("旧 storages 已备份到 {}", dst.display()))
 }
 /// 计算目标内容：只替换带标记段；无标记则在文件末尾追加；其余字节不变。
 fn compute_target(before: &str) -> Result<String, String> {
@@ -424,6 +537,9 @@ fn not_applicable(patch_path: String, reason: String) -> StoragesSplitPreview {
         backup_path: None,
         warnings: Vec::new(),
         unsupported_versions: Vec::new(),
+        manual_split: false,
+        legacy_storages_nonempty: false,
+        legacy_storages_path: String::new(),
     }
 }
 
@@ -450,22 +566,37 @@ pub fn split_preview(
     let patch = official.join("cordis.patch.yml");
     let exists = patch.exists();
     let before = read_patch(&patch)?;
+    let mut warnings_manual_err: Option<String> = None;
     let has_marker = marker_range(&before)?.is_some();
     let manual_split = !has_marker && has_manual_split_patch(&before);
-    // 已有手工分流补丁时不重复追加（否则会出现两个 storage-json 条目）。
+    // v0.4.3：手工分流补丁可被「纳管」——预览显示替换为带标记段的 diff，
+    // 确认后先备份原文件再原子写入；回滚按备份逐字节还原。
     let after = if manual_split {
-        before.clone()
+        adopt_manual_target(&before).unwrap_or_else(|e| {
+            warnings_manual_err = Some(e);
+            before.clone()
+        })
     } else {
         compute_target(&before)?
     };
     let changed = after != before;
     let diff = diff_lines(&before, &after);
     let mut warnings = Vec::new();
-    if manual_split {
+    if let Some(e) = warnings_manual_err {
+        warnings.push(format!("手工分流补丁无法自动纳管：{e}"));
+    } else if manual_split && changed {
         warnings.push(
-            "检测到已有的手工分流补丁（未带 dsh-multiver 标记段）：分流向导不会重复写入或接管它。如需由向导管理，请先手动备份并移除旧条目后再写入。"
+            "检测到已有的手工分流补丁（未带 dsh-multiver 标记段）：确认写入会先备份原文件，再将其纳管为带标记段（之后可 diff / 回滚）；其余内容逐字节保留。"
                 .to_string(),
         );
+    }
+    let legacy = legacy_storages_dir(official);
+    let legacy_nonempty = dir_nonempty(&legacy);
+    if legacy_nonempty {
+        warnings.push(format!(
+            "检测到旧共享 storages 目录非空（{}）：开启分流后各版本将改用各自目录，旧数据不会自动删除也不会自动迁移；可先点「备份旧 storages」。",
+            legacy.display()
+        ));
     }
     if !unsupported.is_empty() {
         warnings.push(format!(
@@ -490,6 +621,13 @@ pub fn split_preview(
         backup_path,
         warnings,
         unsupported_versions: unsupported,
+        manual_split,
+        legacy_storages_nonempty: legacy_nonempty,
+        legacy_storages_path: if legacy.is_dir() {
+            legacy.display().to_string()
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -599,9 +737,32 @@ pub fn record_version_launch(root: &Path, version: &str) {
     let _ = write_guard_state(root, &st);
 }
 
+/// 读取终端转发脚本记录的已启动版本（`<root>/state/launched/<version>`）。
+/// 转发脚本直接 exec dsh，不经过 Rust；用空标记文件记录，避免日志无限增长。
+fn terminal_launched_versions(root: &Path) -> Vec<String> {
+    let dir = root.join("state").join("launched");
+    let mut out: Vec<String> = std::fs::read_dir(&dir)
+        .map(|it| {
+            it.filter_map(|e| e.ok())
+                .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| !n.starts_with('.') && !n.trim().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
 /// H3 状态：是否显示未分流提示。只读，不写任何文件。
 pub fn guard_status(root: &Path, official_home: Option<&Path>, cfg: &Config) -> OfficialHomeGuard {
     let st = read_guard_state(root);
+    // 合并管理器启动记录与终端转发脚本启动标记（去重）。
+    let mut started = st.started_versions.clone();
+    for v in terminal_launched_versions(root) {
+        if !started.iter().any(|x| x == &v) {
+            started.push(v);
+        }
+    }
     let patch_path = official_home
         .map(|h| h.join("cordis.patch.yml"))
         .map(|p| p.display().to_string())
@@ -614,11 +775,8 @@ pub fn guard_status(root: &Path, official_home: Option<&Path>, cfg: &Config) -> 
         reason = "未找到官方 DSH 目录（~/.dsh）".to_string();
     } else if st.dismissed {
         reason = "已选择不再提示".to_string();
-    } else if st.started_versions.len() < 2 {
-        reason = format!(
-            "已启动 {} 个版本（达到 2 个后提示）",
-            st.started_versions.len()
-        );
+    } else if started.len() < 2 {
+        reason = format!("已启动 {} 个版本（达到 2 个后提示）", started.len());
     } else {
         let has_marker = official_home
             .map(|h| h.join("cordis.patch.yml"))
@@ -635,7 +793,7 @@ pub fn guard_status(root: &Path, official_home: Option<&Path>, cfg: &Config) -> 
     OfficialHomeGuard {
         show,
         patch_path,
-        started_versions: st.started_versions,
+        started_versions: started,
         reason,
     }
 }
@@ -848,7 +1006,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
     #[test]
-    fn manual_split_patch_is_preserved_not_duplicated_and_hides_guard() {
+    fn manual_split_patch_can_be_adopted_with_backup_rollback_and_hides_guard() {
         let root = tmp("manual");
         let home = official_home(&root);
         let versions = root.join("versions");
@@ -858,6 +1016,7 @@ mod tests {
             "- id: storage-json",
             "  config:",
             "    root: !!js \"process.env.DSH_MULTIVER_VERSION ? process.env.DSH_MULTIVER_ROOT + '/data/storages/' + process.env.DSH_MULTIVER_VERSION : dshHomePath('storages')\"",
+            "# trailing comment",
             "",
         ]
         .join("\n");
@@ -865,18 +1024,84 @@ mod tests {
         let cfg = cfg_official();
         let preview = split_preview(&root, Some(&home), &cfg, &versions).unwrap();
         assert!(!preview.has_marker);
-        assert!(!preview.changed, "已有手工分流补丁时不得重复追加");
-        assert_eq!(preview.after, manual);
+        assert!(preview.manual_split);
+        assert!(preview.changed, "手工补丁应提供纳管 diff");
+        assert_eq!(preview.after.matches("- id: storage-json").count(), 1);
+        assert!(preview.after.contains(MARKER_BEGIN));
+        assert!(preview.after.contains("# trailing comment"));
         assert!(preview.warnings.iter().any(|w| w.contains("手工分流补丁")));
         let msg = split_apply(&root, Some(&home), &cfg, &versions).unwrap();
-        assert!(msg.contains("无需写入"));
-        assert_eq!(std::fs::read_to_string(&patch).unwrap(), manual);
+        assert!(msg.contains("备份"), "msg={msg}");
+        let applied = std::fs::read_to_string(&patch).unwrap();
+        assert!(applied.contains(MARKER_BEGIN));
+        assert_eq!(applied.matches("- id: storage-json").count(), 1);
+        assert!(applied.contains("# trailing comment"));
+        let rb = split_rollback(&root).unwrap();
+        assert!(rb.contains("还原"), "rb={rb}");
+        assert_eq!(
+            std::fs::read_to_string(&patch).unwrap(),
+            manual,
+            "回滚必须逐字节还原手工补丁"
+        );
         record_version_launch(&root, "0.2.1-rc.2");
         record_version_launch(&root, "0.2.2-rc.5");
         assert!(
             !guard_status(&root, Some(&home), &cfg).show,
             "手工分流已是有效分流，不应提示未分流"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_storages_warning_and_backup_copy_without_deleting_source() {
+        let root = tmp("legacy-storages");
+        let home = official_home(&root);
+        let versions = root.join("versions");
+        let legacy = home.join("storages").join("dsh");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("state.json"), b"{\"k\":1}").unwrap();
+        let cfg = cfg_official();
+        let preview = split_preview(&root, Some(&home), &cfg, &versions).unwrap();
+        assert!(preview.legacy_storages_nonempty);
+        assert_eq!(
+            preview.legacy_storages_path,
+            home.join("storages").display().to_string()
+        );
+        assert!(preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("旧共享 storages")));
+        let msg = backup_legacy_storages(&root, Some(&home)).unwrap();
+        assert!(msg.contains("已备份"), "msg={msg}");
+        assert!(legacy.join("state.json").is_file(), "备份不得删除原数据");
+        let backups: Vec<_> = std::fs::read_dir(root.join("backup"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("legacy-storages-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert!(backups[0].path().join("dsh").join("state.json").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn terminal_launch_markers_count_toward_guard_without_duplicates() {
+        let root = tmp("terminal-launched");
+        let home = official_home(&root);
+        let cfg = cfg_official();
+        let dir = root.join("state").join("launched");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("0.2.1-rc.2"), b"").unwrap();
+        std::fs::write(dir.join("0.2.2-rc.5"), b"").unwrap();
+        record_version_launch(&root, "0.2.1-rc.2"); // 同时有管理器记录 → 必须去重
+        let g = guard_status(&root, Some(&home), &cfg);
+        assert!(g.show, "两个版本经终端启动后应触发提示：{:?}", g);
+        assert_eq!(g.started_versions.len(), 2);
+        assert!(g.started_versions.contains(&"0.2.1-rc.2".to_string()));
+        assert!(g.started_versions.contains(&"0.2.2-rc.5".to_string()));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

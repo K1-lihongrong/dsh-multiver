@@ -101,18 +101,24 @@ pub fn check() -> UpdateInfo {
         .get("html_url")
         .and_then(|v| v.as_str())
         .map(String::from);
-    // 从 assets 里找 exe 资产，同时取其 digest（sha256）
-    let exe_asset = body
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .and_then(|arr| {
-            arr.iter().find(|a| {
-                a.get("name")
-                    .and_then(|v| v.as_str())
-                    .map(|n| n.ends_with(".exe"))
-                    .unwrap_or(false)
+    // 从 assets 里找当前平台可自动替换的资产，同时取其 digest（sha256）。
+    // 只有 Windows 便携 exe 支持进程内自替换；Linux/AppImage 只提示 Release 页，
+    // 避免误把 dsh-multiver.exe 当成 Linux 更新包下载。
+    let auto_update_supported = cfg!(windows) && !crate::paths::is_appimage();
+    let exe_asset = if auto_update_supported {
+        body.get("assets")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter().find(|a| {
+                    a.get("name")
+                        .and_then(|v| v.as_str())
+                        .map(|n| n.ends_with(".exe"))
+                        .unwrap_or(false)
+                })
             })
-        });
+    } else {
+        None
+    };
     let download_url = exe_asset
         .and_then(|a| a.get("browser_download_url"))
         .and_then(|v| v.as_str())

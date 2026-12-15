@@ -11,6 +11,48 @@ use crate::config::{Config, Dirs};
 use crate::domain::{HomeRef, InstanceId, VersionId};
 use std::path::{Path, PathBuf};
 
+/// 是否运行在 Linux AppImage 中（APPIMAGE 或 APPDIR 由 AppImage 运行时注入）。
+/// Windows / macOS / 普通 Linux 二进制恒为 false。
+#[cfg(target_os = "linux")]
+pub(crate) fn is_appimage() -> bool {
+    let nonempty = |k: &str| std::env::var_os(k).map(|v| !v.is_empty()).unwrap_or(false);
+    nonempty("APPIMAGE") || nonempty("APPDIR")
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn is_appimage() -> bool {
+    false
+}
+
+/// AppImage 的用户数据根：遵循 XDG。
+///
+/// 规则：`XDG_DATA_HOME` 为绝对路径时使用 `<XDG_DATA_HOME>/dsh-multiver`；
+/// 否则使用 `<HOME>/.local/share/dsh-multiver`；都无法确定时回退临时目录。
+/// 配置、日志、versions、state 等全部落在这里，绝不写只读的 AppImage 挂载点。
+pub(crate) fn appimage_data_home(xdg_data_home: Option<&Path>, home: Option<&Path>) -> PathBuf {
+    if let Some(x) = xdg_data_home {
+        if !x.as_os_str().is_empty() && x.is_absolute() {
+            return x.join("dsh-multiver");
+        }
+    }
+    if let Some(h) = home {
+        if !h.as_os_str().is_empty() {
+            return h.join(".local").join("share").join("dsh-multiver");
+        }
+    }
+    std::env::temp_dir().join("dsh-multiver")
+}
+
+/// 从当前进程环境解析 AppImage 数据根。
+pub(crate) fn appimage_data_home_from_env() -> PathBuf {
+    let xdg = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    appimage_data_home(xdg.as_deref(), home.as_deref())
+}
 /// 根据当前配置，重生成（或删除）终端 dsh 转发脚本。
 ///
 /// - 有默认版本：写入转发脚本（Windows 为 dsh.cmd，Unix 为 dsh；含 DSH_HOME）
@@ -159,5 +201,34 @@ pub(crate) fn resolve_home_ref(dirs: &Dirs, home_ref: &HomeRef) -> PathBuf {
             }
         }
         HomeRef::Shared => dirs.home.clone(),
+    }
+}
+
+#[cfg(test)]
+mod v043_path_tests {
+    use super::*;
+
+    #[test]
+    fn appimage_data_home_prefers_absolute_xdg() {
+        let xdg = if cfg!(windows) {
+            PathBuf::from("C:\\xdg")
+        } else {
+            PathBuf::from("/data/xdg")
+        };
+        let d = appimage_data_home(Some(&xdg), Some(Path::new("/home/u")));
+        assert_eq!(d, xdg.join("dsh-multiver"));
+    }
+
+    #[test]
+    fn appimage_data_home_ignores_relative_xdg_and_uses_home() {
+        let home = PathBuf::from("home-root");
+        let d = appimage_data_home(Some(Path::new("relative")), Some(&home));
+        assert_eq!(d, home.join(".local").join("share").join("dsh-multiver"));
+    }
+
+    #[test]
+    fn appimage_data_home_falls_back_to_temp() {
+        let d = appimage_data_home(None, None);
+        assert!(d.ends_with("dsh-multiver"));
     }
 }

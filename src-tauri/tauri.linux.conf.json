@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/runtime-linux-x64.tar.gz": "runtime-linux-x64.tar.gz"
+    }
+  }
+}

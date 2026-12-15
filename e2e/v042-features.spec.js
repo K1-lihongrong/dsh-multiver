@@ -94,6 +94,44 @@ test("H1 storages 分流向导：预览 diff → 确认写入 → 刷新为可�
   await expect.poll(() => page.evaluate(() => window.__applyCalls || 0)).toBeGreaterThan(0);
 });
 
+// v0.4.3：手工分流补丁纳管 + 旧 storages 备份入口
+test("H1 手工补丁可纳管：显示替换 diff；旧 storages 非空可备份", async ({ page }) => {
+  const preview = {
+    ...SPLIT_PREVIEW,
+    before: "# manual\n- id: storage-json\n  config:\n    root: !!js expr\n# tail",
+    after: "# manual\n# dsh-multiver:storages-split:begin\n- id: storage-json\n  config:\n    root: !!js expr\n# dsh-multiver:storages-split:end\n# tail",
+    diff: [
+      { kind: "remove", text: "- id: storage-json" },
+      { kind: "add", text: "# dsh-multiver:storages-split:begin" },
+    ],
+    manual_split: true,
+    legacy_storages_nonempty: true,
+    legacy_storages_path: "C:/Users/u/.dsh/storages",
+    warnings: ["检测到已有的手工分流补丁（未带 dsh-multiver 标记段）：确认写入会先备份原文件，再将其纳管为带标记段", "检测到旧共享 storages 目录非空（C:/Users/u/.dsh/storages）"],
+  };
+  await mockTauri(page, {
+    state: {
+      version: "0.4.3", root_dir: "E:/data", default_version: null,
+      isolated_versions: [], broken_versions: [], use_official_dsh_home: true,
+      official_home_dir: "C:/Users/u/.dsh", runtime_prompt_dismissed: true,
+      maintenance: { auto: false, last_cleanup_at: null, last_prune_at: null },
+    },
+    extra: {
+      storages_split_preview: "(args) => Promise.resolve(" + JSON.stringify(preview) + ")",
+      storages_backup_legacy: "(args) => { window.__backupLegacyCalls=(window.__backupLegacyCalls||0)+1; return Promise.resolve('旧 storages 已备份到 E:/data/backup/legacy-storages-x'); }",
+      "plugin:dialog|message": "Yes",
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "storages 分流向导" }).click();
+  const box = page.locator(".storages-split-box");
+  await expect(box).toContainText("手工分流补丁");
+  await expect(box.locator(".storages-split-diff .diff-remove")).toContainText("storage-json");
+  const backupBtn = box.getByRole("button", { name: "备份旧 storages" });
+  await expect(backupBtn).toBeVisible();
+  await backupBtn.click();
+  await expect.poll(() => page.evaluate(() => window.__backupLegacyCalls || 0)).toBe(1);
+});
 test("H1 回滚：显示原备份路径并可回滚上次写入", async ({ page }) => {
   const preview = { ...SPLIT_PREVIEW, changed: false, has_marker: true, can_rollback: true, backup_path: "E:/data/backup/cordis-patch-20261215.yml" };
   await mockTauri(page, {
@@ -184,6 +222,8 @@ test("I4 安装阶段已用时 / 慢源提示 / 写入提醒 / 完成页可选�
         "(args) => new Promise((resolve) => { window.__resolveInstall = resolve; })",
       run_version:
         "(args) => { window.__recordRunCalls=(window.__recordRunCalls||0)+1; window.__lastRun=args; return Promise.resolve('已在窗口打开 DSH 9.9.9'); }",
+      latest_install_log: "D:/dsh-data/logs/install-9.9.9-demo.log",
+      open_dir: () => null,
     },
   });
   await page.goto("/");
@@ -205,7 +245,12 @@ test("I4 安装阶段已用时 / 慢源提示 / 写入提醒 / 完成页可选�
   const done = page.locator(".install-done");
   await expect(done).toContainText("安装完成：9.9.9");
   await expect(done).toContainText("首次启动需加载大量模块");
+  await expect(done.locator(".install-log-row")).toContainText("install-9.9.9-demo.log");
   expect(await page.evaluate(() => window.__recordRunCalls || 0)).toBe(0);
+  // v0.4.3：预热按钮先进入 10s 写入平稳冷却，到期后才可点击
+  await expect(done.getByRole("button", { name: /等待写入平稳/ })).toBeDisabled();
+  await page.clock.runFor(11000);
+  await expect(done.getByRole("button", { name: "预热启动一次" })).toBeEnabled();
   await done.getByRole("button", { name: "预热启动一次" }).click();
   await expect.poll(() => page.evaluate(() => window.__recordRunCalls || 0)).toBe(1);
   await expect(done).toContainText("已触发预热启动");
@@ -224,7 +269,8 @@ test("H6 实例面板按需扫描：显示各 home 会话数、最近时间与�
     ],
     usage: {
       versions_bytes: 104857600, homes_bytes: 241172480, store_bytes: 52428800,
-      webview_bytes: 20971520, shared_home_bytes: 0, trash_bytes: 0, total_bytes: 419430400,
+      webview_bytes: 20971520, shared_home_bytes: 0, trash_bytes: 0,
+      official_home_bytes: 2097152, backup_bytes: 1048576, modpacks_bytes: 524288, total_bytes: 419430400,
     },
     scanned_at: 1765238500,
     cached: false,
@@ -241,4 +287,7 @@ test("H6 实例面板按需扫描：显示各 home 会话数、最近时间与�
   await expect(obs).toContainText("220.0 MB");
   await expect(obs).toContainText("versions 100.0 MB");
   await expect(obs).toContainText("homes 230.0 MB");
+  await expect(obs).toContainText("官方 home 2.0 MB");
+  await expect(obs).toContainText("backup 1.0 MB");
+  await expect(obs).toContainText("逻辑大小");
 });

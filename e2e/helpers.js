@@ -59,6 +59,7 @@ export async function mockTauri(page, opts = {}) {
       ],
       runtime_status: () => ({ system_node_ok: true, system_pnpm_ok: true, bundled_node_ok: false, bundled_pnpm_ok: false, portable_supported: true }),
       check_update: () => ({ has_update: false }),
+      latest_install_log: () => null,
       log_frontend: () => null,
       is_version_open: () => false,
       is_instance_open: () => false,

@@ -134,6 +134,73 @@ jobs:
             dsh-multiver.exe
             dsh-plugin/*.tgz
 
+  # ── Linux AppImage（v0.4.3：内置 Node 22 + pnpm，离线只读挂载可启动）──
+  build-linux:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v*') || (github.event_name == 'workflow_dispatch' && !inputs.plugin_tag)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential curl wget file \
+            libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libfuse2 xvfb
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.17.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare bundled Linux runtime (Node 22 + pnpm)
+        run: bash scripts/prepare-linux-runtime.sh
+
+      - name: Build AppImage
+        run: pnpm tauri build --bundles appimage
+
+      # 离线自检：AppImage 解包运行 CLI version，确认内置运行时已解压到 XDG 数据根。
+      - name: Smoke test AppImage with bundled runtime
+        run: |
+          set -euo pipefail
+          APP=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -print -quit)
+          test -n "$APP"
+          export XDG_DATA_HOME="$RUNNER_TEMP/appimage-home"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          xvfb-run -a "$APP" version
+          # 运行 setup-runtime 验证内置运行时包能被按需解压（首屏不等待解压）
+          xvfb-run -a "$APP" setup-runtime
+          test -x "$XDG_DATA_HOME/dsh-multiver/tools/node/bin/node"
+          test -x "$XDG_DATA_HOME/dsh-multiver/tools/pnpm/pnpm"
+
+      - name: Upload Linux AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-multiver-linux
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
+
   # ── npm 发布：OIDC trusted publishing（默认关闭）──
   #
   # 启用步骤：
@@ -189,12 +256,13 @@ jobs:
 
   # ── 发布：Windows 构建完成后创建 Release ──
   release:
-    needs: [build, publish-npm]
+    needs: [build, build-linux, publish-npm]
     # publish-npm 默认关闭（变量未设置 → skipped），Release 仍照常运行；
     # 变量开启后，npm 发布失败会阻断 Release，保证两条通道同成败。
     if: |
       always() &&
       needs.build.result == 'success' &&
+      needs.build-linux.result == 'success' &&
       (needs.publish-npm.result == 'success' || needs.publish-npm.result == 'skipped') &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.plugin_tag))
     runs-on: ubuntu-latest
@@ -209,6 +277,12 @@ jobs:
           name: dsh-multiver-windows
           path: release-assets
 
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dsh-multiver-linux
+          path: release-assets
+
       - name: List artifacts
         run: find release-assets -type f
 
@@ -218,13 +292,10 @@ jobs:
         run: |
           set -euo pipefail
           {
-            if [ -f dsh-multiver.exe ]; then
-              sha256sum dsh-multiver.exe
-            fi
-            # 插件 tarball：插件部署引导与用户手工校验都靠它
+            # Windows exe / Linux AppImage / 插件 tarball 统一生成校验和
             while IFS= read -r -d '' f; do
               (cd "$(dirname "$f")" && sha256sum "$(basename "$f")")
-            done < <(find . -type f -name '*.tgz' -print0)
+            done < <(find . -type f \( -name 'dsh-multiver.exe' -o -name '*.AppImage' -o -name '*.tgz' \) -print0)
           } > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -235,6 +306,7 @@ jobs:
           name: DSH 版本管理器 ${{ github.event.inputs.tag || github.ref_name }}
           files: |
             release-assets/dsh-multiver.exe
+            release-assets/**/*.AppImage
             # download-artifact 会保留 upload-artifact 的相对目录（dsh-plugin/*.tgz）
             release-assets/**/*.tgz
             release-assets/SHA256SUMS.txt

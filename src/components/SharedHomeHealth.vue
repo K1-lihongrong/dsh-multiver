@@ -167,6 +167,7 @@ onMounted(run);
         <details class="dp-health-obs" @toggle="$event.target.open && !obs && loadObs(false)">
           <summary>{{ t("observability.title") }}</summary>
           <div class="hint">{{ t("observability.hint") }}</div>
+          <div class="hint">{{ t("observability.logicalHint") }}</div>
           <div v-if="obsBusy" class="hint">{{ t("observability.scanning") }}</div>
           <template v-else-if="obs">
             <div class="hint">
@@ -175,6 +176,9 @@ onMounted(run);
               {{ t("observability.attribStore") }} {{ fmtObsBytes(obs.usage.store_bytes) }} ·
               {{ t("observability.attribWebview") }} {{ fmtObsBytes(obs.usage.webview_bytes) }} ·
               {{ t("observability.attribSharedHome") }} {{ fmtObsBytes(obs.usage.shared_home_bytes) }} ·
+            {{ t("observability.attribOfficialHome") }} {{ fmtObsBytes(obs.usage.official_home_bytes ?? 0) }} ·
+            {{ t("observability.attribBackup") }} {{ fmtObsBytes(obs.usage.backup_bytes ?? 0) }} ·
+            {{ t("observability.attribModpacks") }} {{ fmtObsBytes(obs.usage.modpacks_bytes ?? 0) }} ·
               {{ t("observability.attribTrash") }} {{ fmtObsBytes(obs.usage.trash_bytes) }}
             </div>
             <div v-for="h in obs.homes" :key="h.kind + h.id" class="hint">

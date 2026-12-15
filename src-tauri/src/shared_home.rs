@@ -336,57 +336,226 @@ fn plain_ver(major: u64, minor: u64, patch: u64) -> SemVer {
     }
 }
 
+#[derive(Debug, Clone)]
+struct PartialVer {
+    major: Option<u64>,
+    minor: Option<u64>,
+    patch: Option<u64>,
+    pre: Vec<String>,
+}
+
+fn parse_partial_part(tok: &str) -> Option<Option<u64>> {
+    let t = tok.trim();
+    if t.is_empty() || matches!(t, "x" | "X" | "*") {
+        return Some(None);
+    }
+    t.parse::<u64>().ok().map(Some)
+}
+
+/// 解析可能带通配符/缺省分量的版本（如 `1`、`1.2`、`1.x`、`1.2.x`）。
+fn parse_partial(raw: &str) -> Option<PartialVer> {
+    let s = raw.trim().trim_start_matches('v');
+    if s.is_empty() {
+        return None;
+    }
+    let s = s.split('+').next().unwrap_or(s);
+    let (core, pre_part) = match s.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (s, None),
+    };
+    let mut parts = core.split('.');
+    let major = parse_partial_part(parts.next()?)?;
+    let minor = match parts.next() {
+        Some(t) => parse_partial_part(t)?,
+        None => None,
+    };
+    let patch = match parts.next() {
+        Some(t) => parse_partial_part(t)?,
+        None => None,
+    };
+    // 一旦某段是通配符/缺省，后续段按缺省处理（1.x.3 视为 1.x）。
+    let (minor, patch) = if major.is_none() || minor.is_none() {
+        (None, None)
+    } else {
+        (minor, patch)
+    };
+    let pre = pre_part
+        .map(|p| p.split('.').map(|x| x.to_string()).collect())
+        .unwrap_or_default();
+    Some(PartialVer {
+        major,
+        minor,
+        patch,
+        pre,
+    })
+}
+
+fn partial_low(p: &PartialVer) -> Option<SemVer> {
+    Some(SemVer {
+        major: p.major?,
+        minor: p.minor.unwrap_or(0),
+        patch: p.patch.unwrap_or(0),
+        pre: p.pre.clone(),
+    })
+}
+
+fn satisfies_bare(v: &SemVer, p: &PartialVer) -> bool {
+    let Some(maj) = p.major else {
+        return true; // * / x
+    };
+    if p.minor.is_none() {
+        let lo = plain_ver(maj, 0, 0);
+        let hi = plain_ver(maj + 1, 0, 0);
+        return cmp_semver(v, &lo) != Ordering::Less && cmp_semver(v, &hi) == Ordering::Less;
+    }
+    let min = p.minor.unwrap();
+    if p.patch.is_none() {
+        let lo = plain_ver(maj, min, 0);
+        let hi = plain_ver(maj, min + 1, 0);
+        return cmp_semver(v, &lo) != Ordering::Less && cmp_semver(v, &hi) == Ordering::Less;
+    }
+    let t = SemVer {
+        major: maj,
+        minor: min,
+        patch: p.patch.unwrap(),
+        pre: p.pre.clone(),
+    };
+    cmp_semver(v, &t) == Ordering::Equal
+}
+
 fn satisfies_single(v: &SemVer, comp: &str) -> bool {
     let c = comp.trim();
-    if c.is_empty() || c == "*" {
+    if c.is_empty() || c == "*" || c == "x" || c == "X" {
         return true;
     }
     for (op, kind) in [(">=", 1i8), ("<=", 2), (">", 3), ("<", 4), ("=", 5)] {
         if let Some(rest) = c.strip_prefix(op) {
-            let Some(t) = parse_semver(rest) else {
+            let Some(p) = parse_partial(rest) else {
                 return false;
             };
-            let ord = cmp_semver(v, &t);
+            if kind == 5 {
+                return satisfies_bare(v, &p);
+            }
+            let Some(base) = partial_low(&p) else {
+                return kind == 1; // >=*/>* 在通配符下退化为任意版本
+            };
+            let partial = p.patch.is_none();
+            let ord = cmp_semver(v, &base);
             return match kind {
                 1 => ord != Ordering::Less,
-                2 => ord != Ordering::Greater,
-                3 => ord == Ordering::Greater,
+                2 => {
+                    if partial {
+                        // <=1.2 等价于 <1.3.0
+                        let hi = if p.minor.is_none() {
+                            plain_ver(base.major + 1, 0, 0)
+                        } else {
+                            plain_ver(base.major, base.minor + 1, 0)
+                        };
+                        cmp_semver(v, &hi) == Ordering::Less
+                    } else {
+                        ord != Ordering::Greater
+                    }
+                }
+                3 => {
+                    if partial {
+                        // >1.2 等价于 >=1.3.0
+                        let lo = if p.minor.is_none() {
+                            plain_ver(base.major + 1, 0, 0)
+                        } else {
+                            plain_ver(base.major, base.minor + 1, 0)
+                        };
+                        cmp_semver(v, &lo) != Ordering::Less
+                    } else {
+                        ord == Ordering::Greater
+                    }
+                }
                 4 => ord == Ordering::Less,
                 _ => ord == Ordering::Equal,
             };
         }
     }
     if let Some(rest) = c.strip_prefix('^') {
-        let Some(t) = parse_semver(rest) else {
+        let Some(p) = parse_partial(rest) else {
             return false;
         };
-        let upper = if t.major > 0 {
-            plain_ver(t.major + 1, 0, 0)
-        } else if t.minor > 0 {
-            plain_ver(0, t.minor + 1, 0)
-        } else {
-            plain_ver(0, 0, t.patch + 1)
+        let Some(low) = partial_low(&p) else {
+            return true;
         };
-        return cmp_semver(v, &t) != Ordering::Less && cmp_semver(v, &upper) == Ordering::Less;
+        let upper = if low.major > 0 {
+            plain_ver(low.major + 1, 0, 0)
+        } else if p.minor.is_none() {
+            plain_ver(1, 0, 0)
+        } else if low.minor > 0 {
+            plain_ver(0, low.minor + 1, 0)
+        } else if p.patch.is_none() {
+            plain_ver(0, 1, 0)
+        } else {
+            plain_ver(0, 0, low.patch + 1)
+        };
+        return cmp_semver(v, &low) != Ordering::Less && cmp_semver(v, &upper) == Ordering::Less;
     }
     if let Some(rest) = c.strip_prefix('~') {
-        let Some(t) = parse_semver(rest) else {
+        let Some(p) = parse_partial(rest) else {
             return false;
         };
-        let upper = plain_ver(t.major, t.minor + 1, 0);
-        return cmp_semver(v, &t) != Ordering::Less && cmp_semver(v, &upper) == Ordering::Less;
+        let Some(low) = partial_low(&p) else {
+            return true;
+        };
+        let upper = if p.minor.is_none() {
+            plain_ver(low.major + 1, 0, 0)
+        } else {
+            plain_ver(low.major, low.minor + 1, 0)
+        };
+        return cmp_semver(v, &low) != Ordering::Less && cmp_semver(v, &upper) == Ordering::Less;
     }
-    parse_semver(c)
-        .map(|t| cmp_semver(v, &t) == Ordering::Equal)
+    parse_partial(c)
+        .map(|p| satisfies_bare(v, &p))
         .unwrap_or(false)
 }
 
-/// 轻量 semver 范围判断：支持比较符、^、~、|| 与 *（无第三方依赖）。
+/// 连字符范围：`1.2.3 - 2.3.4`（含边界）；上界为部分版本（`2.3` / `2.x`）时按下一边界开区间处理。
+fn satisfies_hyphen(v: &SemVer, alt: &str) -> Option<bool> {
+    let (left, right) = alt.split_once(" - ")?;
+    let lp = parse_partial(left)?;
+    let rp = parse_partial(right)?;
+    let lower_ok = match lp.major {
+        None => true,
+        Some(_) => {
+            let low = partial_low(&lp)?;
+            cmp_semver(v, &low) != Ordering::Less
+        }
+    };
+    let upper_ok = match (rp.major, rp.minor, rp.patch) {
+        (Some(maj), Some(min), Some(patch)) => {
+            let hi = SemVer {
+                major: maj,
+                minor: min,
+                patch,
+                pre: rp.pre.clone(),
+            };
+            cmp_semver(v, &hi) != Ordering::Greater
+        }
+        (Some(maj), Some(min), None) => {
+            cmp_semver(v, &plain_ver(maj, min + 1, 0)) == Ordering::Less
+        }
+        (Some(maj), None, _) => cmp_semver(v, &plain_ver(maj + 1, 0, 0)) == Ordering::Less,
+        (None, _, _) => true,
+    };
+    Some(lower_ok && upper_ok)
+}
+/// 轻量 semver 范围判断：支持比较符、^、~、||、*、x 通配、缺省分量与连字符范围（无第三方依赖）。
 pub fn version_satisfies_range(version: &str, range: &str) -> bool {
     let Some(v) = parse_semver(version) else {
         return false;
     };
     range.split("||").any(|alt| {
+        let alt = alt.trim();
+        if alt.is_empty() {
+            return false;
+        }
+        if let Some(res) = satisfies_hyphen(&v, alt) {
+            return res;
+        }
         let comps: Vec<&str> = alt.split_whitespace().collect();
         !comps.is_empty() && comps.iter().all(|c| satisfies_single(&v, c))
     })
@@ -1039,6 +1208,21 @@ mod h2_health_tests {
         assert!(version_satisfies_range("0.2.5", "^0.2.0"));
         assert!(!version_satisfies_range("0.3.0", "^0.2.0"));
         assert!(version_satisfies_range("0.2.9", "~0.2.0"));
+        // v0.4.3：通配符、缺省分量与连字符范围
+        assert!(version_satisfies_range("1.2.3", "1.x"));
+        assert!(version_satisfies_range("1.2.3", "1.2.x"));
+        assert!(!version_satisfies_range("2.0.0", "1.x"));
+        assert!(version_satisfies_range("1.5.0", "1"));
+        assert!(version_satisfies_range("1.2.9", "1.2"));
+        assert!(!version_satisfies_range("1.3.0", "1.2"));
+        assert!(version_satisfies_range("1.2.3", ">=1.2.x <1.3.0"));
+        assert!(version_satisfies_range("1.2.3", "1.2.0 - 1.3.0"));
+        assert!(version_satisfies_range("1.3.0", "1.2.0 - 1.3.0"));
+        assert!(!version_satisfies_range("1.3.1", "1.2.0 - 1.3.0"));
+        assert!(version_satisfies_range("1.0.5", "1.0 - 1.1"));
+        assert!(!version_satisfies_range("1.2.0", "1.0 - 1.1"));
+        assert!(version_satisfies_range("0.2.5", "^0.2.x"));
+        assert!(!version_satisfies_range("0.3.0", "^0.2.x"));
     }
 
     #[test]

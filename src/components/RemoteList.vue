@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from "vue";
-import { listRemote, clearBroken as clearBrokenApi, installVersion, runVersion } from "../api/versions.js";
+import { listRemote, clearBroken as clearBrokenApi, installVersion, runVersion, latestInstallLog } from "../api/versions.js";
+import { openDir } from "../api/app.js";
 import { listen } from "@tauri-apps/api/event";
 import { useToast } from "../composables/useToast.js";
 import NotesPanel from "./NotesPanel.vue";
@@ -29,6 +30,10 @@ const installDetail = ref("");
 const installFraction = ref(0);
 // v0.4.2 I4：阶段已用时 / 无进展计时 / 安装完成页与预热入口
 const installDone = ref(null);
+const installLogPath = ref("");
+const warmLeft = ref(0);
+let warmTimer = null;
+const WARM_UP_COOLDOWN_MS = 10000;
 const stageStartedAt = ref(0);
 const lastProgressAt = ref(0);
 const nowTick = ref(0);
@@ -210,6 +215,9 @@ async function doInstall(ver, registry) {
   loading.value = true;
   installStage.value = t("remote.preparing");
   installDone.value = null;
+  installLogPath.value = "";
+  stopWarmTimer();
+  warmLeft.value = 0;
   installStep.value = 0;
   installDetail.value = "";
   installFraction.value = 0;
@@ -219,13 +227,18 @@ async function doInstall(ver, registry) {
   nowTick.value = Date.now();
   ensureInstallClock();
   const effectiveRegistry = registry === undefined ? (preferredRegistry.value || null) : (registry || null);
+  setTimeout(refreshInstallLog, 300);
   try {
     const msg = await installVersion(ver, effectiveRegistry);
-    installDone.value = { version: ver, warmBusy: false, warmed: false };
+    await refreshInstallLog();
+    installDone.value = { version: ver, warmBusy: false, warmed: false, readyAt: Date.now() + WARM_UP_COOLDOWN_MS };
+    startWarmCooldown();
     notify(msg);
     emit("refresh");
   } catch (e) {
     const msg = String(e);
+    inferInstallLogFromError(msg);
+    refreshInstallLog();
     const kind = classifyError(msg);
     // 失败可能记录了 broken_versions，刷新状态让列表标灰生效
     emit("refresh");
@@ -283,9 +296,58 @@ function setPreferredRegistry(value) {
   notify(t("remote.preferredSourceSaved"));
 }
 
+/// 读取最近一份安装日志路径（安装开始后由后端创建）。
+async function refreshInstallLog() {
+  try {
+    const p = await latestInstallLog();
+    if (p) installLogPath.value = p;
+  } catch (_) {}
+}
+
+function inferInstallLogFromError(msg) {
+  const m = String(msg || "").match(/安装日志[：:]\s*(.+)/);
+  if (m && m[1]) installLogPath.value = m[1].trim();
+}
+
+async function copyInstallLog() {
+  if (!installLogPath.value) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(installLogPath.value);
+      notify(t("remote.installLogCopied"));
+      return;
+    }
+  } catch (_) {}
+  notify(installLogPath.value);
+}
+
+async function openInstallLogDir() {
+  try {
+    await openDir("logs");
+  } catch (e) {
+    notify("" + e);
+  }
+}
+
+function stopWarmTimer() {
+  if (warmTimer) { clearInterval(warmTimer); warmTimer = null; }
+}
+
+function startWarmCooldown() {
+  stopWarmTimer();
+  const tick = () => {
+    if (!installDone.value) { warmLeft.value = 0; stopWarmTimer(); return; }
+    const left = Math.max(0, Math.ceil((installDone.value.readyAt - Date.now()) / 1000));
+    warmLeft.value = left;
+    if (left <= 0) stopWarmTimer();
+  };
+  tick();
+  warmTimer = setInterval(tick, 1000);
+}
+
 /// 可选：用户主动预热启动一次（默认不自动拉起 dsh，避免刚写完文件立刻抢 IO）。
 async function warmUpOnce() {
-  if (!installDone.value || installDone.value.warmBusy || installDone.value.warmed) return;
+  if (!installDone.value || installDone.value.warmBusy || installDone.value.warmed || warmLeft.value > 0) return;
   const ver = installDone.value.version;
   installDone.value = { ...installDone.value, warmBusy: true };
   try {
@@ -299,6 +361,8 @@ async function warmUpOnce() {
 }
 
 function dismissInstallDone() {
+  stopWarmTimer();
+  warmLeft.value = 0;
   installDone.value = null;
 }
 onMounted(async () => {
@@ -312,6 +376,7 @@ onMounted(async () => {
     installTotal.value = p.total || 0;
     installDetail.value = p.detail || "";
     installFraction.value = p.fraction || 0;
+    if (!installLogPath.value) refreshInstallLog();
     if (installStep.value !== prevStep || !stageStartedAt.value) stageStartedAt.value = now;
     lastProgressAt.value = now;
     nowTick.value = now;
@@ -326,6 +391,7 @@ onUnmounted(() => {
   if (unlistenProgress) unlistenProgress();
   stopClimb();
   stopInstallClock();
+  stopWarmTimer();
 });
 </script>
 
@@ -362,7 +428,11 @@ onUnmounted(() => {
         <div class="hint install-elapsed" v-if="installStep">
           {{ t("remote.installElapsed", { t: fmtElapsed(stageElapsedSec) }) }}
         </div>
-        <!-- I4：解析/下载阶段长时间无明显进展 → 非阻塞换源提示（不中断当前安装） -->
+        <div class="hint install-log-row" v-if="installLogPath">
+          <span>{{ t("remote.installLog") }}：<code class="inline-path">{{ installLogPath }}</code></span>
+          <button class="btn small" @click="copyInstallLog">{{ t("remote.copyInstallLog") }}</button>
+          <button class="btn small" @click="openInstallLogDir">{{ t("remote.openInstallLogDir") }}</button>
+        </div>        <!-- I4：解析/下载阶段长时间无明显进展 → 非阻塞换源提示（不中断当前安装） -->
         <div v-if="slowRegistryHint" class="install-tip install-tip-warn">
           <div>{{ t("remote.slowRegistryHint", { s: noProgressSec }) }}</div>
           <div class="field-row" style="margin-top: 6px; align-items: center;">
@@ -385,10 +455,15 @@ onUnmounted(() => {
       <div class="hint">{{ t("remote.installDoneHint") }}</div>
       <div class="hint" style="margin-top: 4px;">{{ t("remote.warmUpTip") }}</div>
       <div class="field-row" style="margin-top: 8px;">
-        <button class="btn primary" :disabled="installDone.warmBusy || installDone.warmed" @click="warmUpOnce">
-          {{ installDone.warmed ? t("remote.warmed") : (installDone.warmBusy ? t("remote.warming") : t("remote.warmUp")) }}
+        <button class="btn primary" :disabled="installDone.warmBusy || installDone.warmed || warmLeft > 0" @click="warmUpOnce">
+          {{ installDone.warmed ? t("remote.warmed") : (installDone.warmBusy ? t("remote.warming") : (warmLeft > 0 ? t("remote.warmUpWait", { s: warmLeft }) : t("remote.warmUp"))) }}
         </button>
         <button class="btn" @click="dismissInstallDone">{{ t("remote.dismissDone") }}</button>
+      </div>
+      <div class="hint install-log-row" v-if="installLogPath" style="margin-top: 6px;">
+        <span>{{ t("remote.installLog") }}：<code class="inline-path">{{ installLogPath }}</code></span>
+        <button class="btn small" @click="copyInstallLog">{{ t("remote.copyInstallLog") }}</button>
+        <button class="btn small" @click="openInstallLogDir">{{ t("remote.openInstallLogDir") }}</button>
       </div>
     </div>
 
