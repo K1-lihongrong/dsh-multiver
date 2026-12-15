@@ -35,7 +35,10 @@ function needsRuntime() {
 function needsSystemRuntime() {
   const s = rtStatus.value;
   if (!s || s.portable_supported) return false;
-  return !s.system_node_ok || !s.system_pnpm_ok;
+  // AppImage 内置运行时也算已就绪；只有系统与内置都没有时才提示系统安装。
+  const nodeMissing = !s.system_node_ok && !s.bundled_node_ok;
+  const pnpmMissing = !s.system_pnpm_ok && !s.bundled_pnpm_ok;
+  return nodeMissing || pnpmMissing;
 }
 
 /// 运行环境检查，返回是否通过（致命项全 ok）。

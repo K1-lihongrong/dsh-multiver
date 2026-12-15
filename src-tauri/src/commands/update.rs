@@ -5,7 +5,7 @@ use super::*;
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn check_update() -> crate::updater::UpdateInfo {
-    tauri::async_runtime::spawn_blocking(crate::updater::check)
+    let mut info = tauri::async_runtime::spawn_blocking(crate::updater::check)
         .await
         .unwrap_or_else(|_| crate::updater::UpdateInfo {
             has_update: false,
@@ -15,7 +15,12 @@ pub(crate) async fn check_update() -> crate::updater::UpdateInfo {
             download_url: None,
             sha256: None,
             error: Some("更新检查任务异常结束".to_string()),
-        })
+        });
+    // AppImage：离线/被 firejail 断网是常态；启动时的自动检查失败不应在首屏显示红色错误条。
+    if crate::paths::is_appimage() && info.error.is_some() {
+        info.error = None;
+    }
+    info
 }
 
 /// 请求管理器退出（供一键更新用：新 exe 已替换，退出后由延迟脚本拉起）。
@@ -36,6 +41,12 @@ pub(crate) async fn perform_update(
     url: String,
     sha256: Option<String>,
 ) -> Result<String, String> {
+    if crate::paths::is_appimage() {
+        return Err(
+            "AppImage 运行在只读挂载中，无法自替换；请到 Release 页面下载新的 AppImage 手动替换"
+                .to_string(),
+        );
+    }
     let target = std::env::current_exe().map_err(|e| format!("无法定位当前程序：{}", e))?;
     // 下载 + 校验（放后台线程，避免阻塞）
     let new_exe = tauri::async_runtime::spawn_blocking(move || {

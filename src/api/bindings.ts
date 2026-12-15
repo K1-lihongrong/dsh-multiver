@@ -8,6 +8,8 @@ export const commands = {
 	list_installed: () => __TAURI_INVOKE<VersionInfo[]>("list_installed"),
 	list_remote: () => typedError<string[], string>(__TAURI_INVOKE("list_remote")),
 	install_version: (version: string, registry: string | null) => typedError<string, string>(__TAURI_INVOKE("install_version", { version, registry })),
+	/**  v0.4.3：返回最近一份安装日志的绝对路径（没有则为 None）。 */
+	latest_install_log: () => __TAURI_INVOKE<string | null>("latest_install_log"),
 	/**  清除「已知安装失败」标记（用户手动重试前可调用）。 */
 	clear_broken: (version: string | null) => typedError<null, string>(__TAURI_INVOKE("clear_broken", { version })),
 	uninstall_version: (version: string) => typedError<string, string>(__TAURI_INVOKE("uninstall_version", { version })),
@@ -181,6 +183,8 @@ export const commands = {
 	storages_split_preview: () => typedError<StoragesSplitPreview_Serialize, string>(__TAURI_INVOKE("storages_split_preview")),
 	storages_split_apply: () => typedError<string, string>(__TAURI_INVOKE("storages_split_apply")),
 	storages_split_rollback: () => typedError<string, string>(__TAURI_INVOKE("storages_split_rollback")),
+	/**  v0.4.3：把旧共享 `~/.dsh/storages` 复制到 `<root>/backup/legacy-storages-<stamp>/`（不删除源）。 */
+	storages_backup_legacy: () => typedError<string, string>(__TAURI_INVOKE("storages_backup_legacy")),
 	/**  H3：是否显示「复用官方 home 但未分流」提示条。只读，不写文件。 */
 	official_home_guard: () => __TAURI_INVOKE<OfficialHomeGuard>("official_home_guard"),
 	/**  H3：用户点击「不再提示」后持久化忽略状态。 */
@@ -1214,6 +1218,12 @@ export type StoragesSplitPreview_Deserialize = {
 	warnings: string[],
 	/**  不支持 home 层补丁的已安装版本（如 0.1.x），应改用数据隔离。 */
 	unsupported_versions: string[],
+	/**  是否检测到未带标记的手工分流补丁（v0.4.3：写入会将其纳管为带标记段）。 */
+	manual_split: boolean,
+	/**  旧共享 storages 目录是否非空（仅提示，不自动迁移/删除）。 */
+	legacy_storages_nonempty: boolean,
+	/**  旧共享 storages 目录路径（不存在时为空）。 */
+	legacy_storages_path: string,
 };
 
 export type StoragesSplitPreview_Serialize = {
@@ -1234,6 +1244,12 @@ export type StoragesSplitPreview_Serialize = {
 	warnings: string[],
 	/**  不支持 home 层补丁的已安装版本（如 0.1.x），应改用数据隔离。 */
 	unsupported_versions: string[],
+	/**  是否检测到未带标记的手工分流补丁（v0.4.3：写入会将其纳管为带标记段）。 */
+	manual_split: boolean,
+	/**  旧共享 storages 目录是否非空（仅提示，不自动迁移/删除）。 */
+	legacy_storages_nonempty: boolean,
+	/**  旧共享 storages 目录路径（不存在时为空）。 */
+	legacy_storages_path: string,
 };
 
 /**  更新检查结果（前端据此渲染提示）。 */
@@ -1287,7 +1303,11 @@ export type UsageAttribution = {
 	store_bytes: number,
 	webview_bytes: number,
 	shared_home_bytes: number,
+	official_home_bytes: number,
+	backup_bytes: number,
+	modpacks_bytes: number,
 	trash_bytes: number,
+	/**  逻辑大小合计（硬链接可能在多个目录被重复计入，不等于物理磁盘占用）。 */
 	total_bytes: number,
 };
 

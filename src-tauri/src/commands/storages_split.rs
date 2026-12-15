@@ -20,6 +20,17 @@ pub(crate) fn storages_split_apply(ctx: tauri::State<'_, crate::AppCtx>) -> Resu
     crate::storages_split::split_apply(&dirs.root, official.as_deref(), &cfg, &dirs.versions)
 }
 
+/// v0.4.3：把旧共享 `~/.dsh/storages` 复制到 `<root>/backup/legacy-storages-<stamp>/`（不删除源）。
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn storages_backup_legacy(
+    ctx: tauri::State<'_, crate::AppCtx>,
+) -> Result<String, String> {
+    let (_cfg, dirs) = ctx.config_dirs();
+    let official = crate::paths::official_dsh_home();
+    crate::storages_split::backup_legacy_storages(&dirs.root, official.as_deref())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn storages_split_rollback(

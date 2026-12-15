@@ -15,6 +15,7 @@ export const pluginImportRollback = () => call(commands.plugin_import_rollback()
 export const storagesSplitPreview = () => call(commands.storages_split_preview());
 export const storagesSplitApply = () => call(commands.storages_split_apply());
 export const storagesSplitRollback = () => call(commands.storages_split_rollback());
+export const storagesBackupLegacy = () => call(commands.storages_backup_legacy());
 export const officialHomeGuard = () => call(commands.official_home_guard());
 export const dismissOfficialHomeGuard = () => call(commands.dismiss_official_home_guard());
 export const setIsolated = (version, isolated) =>

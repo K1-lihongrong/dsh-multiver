@@ -24,6 +24,14 @@ pub(crate) fn list_remote(ctx: tauri::State<'_, crate::AppCtx>) -> Result<Vec<St
     }
 }
 
+/// v0.4.3：返回最近一份安装日志的绝对路径（没有则为 None）。
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn latest_install_log(ctx: tauri::State<'_, crate::AppCtx>) -> Option<String> {
+    let (_cfg, dirs) = ctx.config_dirs();
+    versions::latest_install_log(&dirs.root.join("logs")).map(|p| p.display().to_string())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn install_version(

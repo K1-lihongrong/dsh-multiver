@@ -64,3 +64,6 @@ dsh-plugin/*.tgz
 # 临时提交信息文件
 .msg.txt
 .commit-msg.txt 
+
+# v0.4.3：AppImage 内置运行时包（构建前由 scripts/prepare-linux-runtime.sh 生成）
+/src-tauri/resources/runtime-linux-x64.tar.gz

@@ -13,6 +13,30 @@
 
 ---
 
+## [0.4.3] - 2026-12-16
+
+### 新增
+
+- **Linux AppImage 恢复发布（GAP-020 / 曝光主线）**：Ubuntu 22.04 构建 `dsh-multiver_<版本>_amd64.AppImage`；检测 `APPIMAGE`/`APPDIR`，管理器配置与数据根统一迁到 XDG 用户目录（`$XDG_DATA_HOME/dsh-multiver` 或 `~/.local/share/dsh-multiver`），不写只读挂载点；启动可写性探测限定 Windows 便携 exe；AppImage 更新检查失败不弹错误横幅，自更新只引导到 Release 页面。
+- **AppImage 内置 Node 22 + pnpm**：`scripts/prepare-linux-runtime.sh` 生成 `runtime-linux-x64.tar.gz`（Node 22.19.0 + pnpm 12.11.2），`tauri.linux.conf.json` 作为 AppImage 资源打包；首次安装/启动 dsh 时按需解压到 `<数据根>/tools/`，`dsh-multiver setup-runtime` 可提前准备；`envcheck` / `runtime_status` 将内置运行时视为可用，首屏不等待解压。
+- **Linux 发布链路**：`release.yml` 增加 Ubuntu 22.04 `build-linux` job、离线 AppImage smoke（`APPIMAGE_EXTRACT_AND_RUN=1` + Xvfb + `setup-runtime`），Release 资产与 `SHA256SUMS.txt` 纳入 AppImage。
+- **H1 手工补丁纳管 + 旧 storages 备份**：已有手工分流补丁时，向导预览显示替换为带标记段的 diff，确认后先备份再纳管（其余字节保留、回滚逐字节还原）；旧 `~/.dsh/storages` 非空时给出警告并可复制到 `<数据根>/backup/legacy-storages-<时间戳>/`。
+- **H3 终端启动计数**：`dsh` 转发脚本（Windows/Unix）将启动过的版本写入 `<数据根>/state/launched/<版本>`，未分流提示合并管理器记录与终端标记并去重；转发脚本优先使用内置/便携 Node 与 pnpm。
+- **H6 占用口径与归因**：界面明确标注「逻辑大小（硬链接可能重复计）」；占用归因补官方 home、backup、modpacks。
+- **安装体验**：安装进度与完成页显示安装日志路径，可复制路径/打开日志目录；安装日志全局保留最近 32 份；预热启动按钮增加 10 秒写入平稳冷却。
+- **验收脚本**：新增 `scripts/acceptance-appimage.sh`（XDG 临时数据根、C locale、离线 CLI + GUI 冒烟）。
+
+### 修复
+
+- **B1 pnpm workspace 边界**：`pnpm_common_args()` 增加 `--ignore-workspace`，数据根位于 pnpm workspace 内时不再报 `ERR_PNPM_UNEXPECTED_STORE`；单测锁定。
+- **B5 semver 兼容范围**：轻量解析器支持 `x`/`X`/`*` 通配、缺省分量（`1`、`1.2`）、连字符范围（`1.2.3 - 2.3.4`）与部分版本比较符。
+
+### 文档
+
+- 五语 README / 使用手册新增 v0.4.3 内容与 Linux AppImage 下载/构建说明；路线图切换为 v0.4.3 周期（v0.4.2 归档到本地 `.cuckoo/archive/`）；开发缺口 GAP-020 重新启动。
+
+---
+
 ## [0.4.2] - 2026-12-15
 
 ### 新增

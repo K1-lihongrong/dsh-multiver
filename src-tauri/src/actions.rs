@@ -158,6 +158,12 @@ pub fn build_forward_script(version: &str, root_dir: &str, dsh_home: &str) -> St
     // 标记：管理器生成的转发脚本（供识别，避免误删官方 dsh）
     s.push_str(&format!("rem {}\r\n", FORWARD_SCRIPT_MARKER));
     s.push_str("setlocal\r\n");
+    // 版本号直接写死在脚本里（由 Rust 在设默认时生成），避免解析 JSON 的脆弱性
+    s.push_str(&format!("set \"VER={}\"\r\n", version));
+    s.push_str(&format!("set \"ROOT={}\"\r\n", root_dir));
+    // 便携/内置运行时优先：系统无 Node/pnpm 时，终端转发也能工作（尤其 AppImage/内置运行时）。
+    s.push_str("if exist \"%ROOT%\\tools\\node\" set \"PATH=%ROOT%\\tools\\node;%PATH%\"\r\n");
+    s.push_str("if exist \"%ROOT%\\tools\\pnpm\" set \"PATH=%ROOT%\\tools\\pnpm;%PATH%\"\r\n");
     // Node 能力守卫：dsh 依赖 import.meta.main（Node 22.19+ / 24+）；缺失时 dsh 会静默
     // 退出（零输出、exit 0），用户会以为"命令没反应"。这里提前拦下并说明。
     s.push_str("node -e \"if(typeof import.meta.main!=='boolean')process.exit(1)\" 2>nul\r\n");
@@ -166,9 +172,6 @@ pub fn build_forward_script(version: &str, root_dir: &str, dsh_home: &str) -> St
     s.push_str("  echo [dsh] 需要 Node 22.19+ 或 24+。请升级 Node，或在管理器界面查看「环境检查」。 1>&2\r\n");
     s.push_str("  exit /b 1\r\n");
     s.push_str(")\r\n");
-    // 版本号直接写死在脚本里（由 Rust 在设默认时生成），避免解析 JSON 的脆弱性
-    s.push_str(&format!("set \"VER={}\"\r\n", version));
-    s.push_str(&format!("set \"ROOT={}\"\r\n", root_dir));
     // M3b：终端启动也带标记，供 dsh 插件识别版本与来源。
     // 不注入 MODE/PID：这里没有 launcher 进程，PID 会误导判定。
     s.push_str("set \"DSH_MULTIVER_VERSION=%VER%\"\r\n");
@@ -186,6 +189,11 @@ pub fn build_forward_script(version: &str, root_dir: &str, dsh_home: &str) -> St
     s.push_str(") else (\r\n");
     s.push_str("  echo [dsh] 数据目录不存在，回退到 dsh 默认位置: %DSH_HOME_CANDIDATE%\r\n");
     s.push_str(")\r\n");
+    // v0.4.3 H3：记录「经由终端转发脚本启动过该版本」，供未分流提示统计。
+    s.push_str(
+        "if not exist \"%ROOT%\\state\\launched\" mkdir \"%ROOT%\\state\\launched\" >nul 2>nul\r\n",
+    );
+    s.push_str("type nul > \"%ROOT%\\state\\launched\\%VER%\" 2>nul\r\n");
     s.push_str("call \"%BIN%\" %*\r\n");
     s
 }
@@ -201,6 +209,11 @@ pub fn build_forward_script(version: &str, root_dir: &str, dsh_home: &str) -> St
         "#!/bin/sh\n\
          # {marker}\n\
          # dsh-multiver 转发脚本（自动生成，请勿手改）\n\
+         VER='{version}'\n\
+         ROOT='{root}'\n\
+         # 便携/内置运行时优先（AppImage 的 Node/pnpm 解压在 $ROOT/tools）\n\
+         if [ -d \"$ROOT/tools/node/bin\" ]; then PATH=\"$ROOT/tools/node/bin:$PATH\"; export PATH; fi\n\
+         if [ -d \"$ROOT/tools/pnpm\" ]; then PATH=\"$ROOT/tools/pnpm:$PATH\"; export PATH; fi\n\
          # Node 能力守卫：dsh 依赖 import.meta.main（Node 22.19+ / 24+）；缺失时\n\
          # dsh 会静默退出（零输出、exit 0），用户会以为\"命令没反应\"。这里提前拦下并说明。\n\
          if ! node -e 'if(typeof import.meta.main!==\"boolean\")process.exit(1)' 2>/dev/null; then\n\
@@ -209,11 +222,9 @@ pub fn build_forward_script(version: &str, root_dir: &str, dsh_home: &str) -> St
          \x20 echo \"[dsh] 请升级 Node，或在管理器界面查看「环境检查」。\" >&2\n\
          \x20 exit 1\n\
          fi\n\
-         VER='{version}'\n\
-         ROOT='{root}'\n\
          export DSH_MULTIVER_VERSION=\"$VER\"\n\
          export DSH_MULTIVER_ROOT=\"$ROOT\"\n\
-         export DSH_MULTIVER_EXE=\"$ROOT/dsh-multiver.exe\"\n\
+         if [ -n \"${{APPIMAGE:-}}\" ]; then export DSH_MULTIVER_EXE=\"$APPIMAGE\"; else export DSH_MULTIVER_EXE=\"$ROOT/dsh-multiver\"; fi\n\
          BIN=\"$ROOT/versions/$VER/node_modules/.bin/dsh\"\n\
          if [ ! -x \"$BIN\" ]; then\n\
          \x20 echo \"[dsh] 找不到版本 $VER 的入口: $BIN\" >&2\n\
@@ -224,6 +235,8 @@ pub fn build_forward_script(version: &str, root_dir: &str, dsh_home: &str) -> St
          else\n\
          \x20 echo \"[dsh] 数据目录不存在，回退到 dsh 默认位置: {home}\" >&2\n\
          fi\n\
+         mkdir -p \"$ROOT/state/launched\" 2>/dev/null || true\n\
+         : > \"$ROOT/state/launched/$VER\" 2>/dev/null || true\n\
          exec \"$BIN\" \"$@\"\n",
         version = version,
         root = root,
@@ -315,6 +328,9 @@ mod unix_tests {
         // 隔离版本 → home 指向版本目录
         assert!(s.contains("/home/u/dsh/versions/0.2.0-rc.2/home"));
         assert!(s.contains("#!/bin/sh"), "应是 POSIX sh 脚本");
+        // v0.4.3：内置运行时优先 + 终端启动标记（供 H3 未分流提示统计）
+        assert!(s.contains("$ROOT/tools/node/bin"), "应优先使用内置 Node");
+        assert!(s.contains("state/launched/$VER"), "应记录终端启动版本");
     }
 }
 
@@ -360,6 +376,8 @@ mod tests {
         assert!(s.contains("import.meta.main"), "应含 Node 特性探测");
         assert!(s.contains("22.19"), "应提示所需版本");
         assert!(s.contains("errorlevel 1"), "应有失败分支");
+        assert!(s.contains("state\\launched\\%VER%"), "应记录终端启动版本");
+        assert!(s.contains("%ROOT%\\tools\\node"), "应优先使用内置 Node");
     }
 
     #[test]

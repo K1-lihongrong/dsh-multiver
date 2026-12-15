@@ -32,7 +32,11 @@ pub struct UsageAttribution {
     pub store_bytes: u64,
     pub webview_bytes: u64,
     pub shared_home_bytes: u64,
+    pub official_home_bytes: u64,
+    pub backup_bytes: u64,
+    pub modpacks_bytes: u64,
     pub trash_bytes: u64,
+    /// 逻辑大小合计（硬链接可能在多个目录被重复计入，不等于物理磁盘占用）。
     pub total_bytes: u64,
 }
 
@@ -173,6 +177,7 @@ pub fn scan(root: &Path, cfg: &Config) -> HomeObservability {
         });
     }
     let mut homes_bytes = 0u64;
+    let mut official_home_bytes = 0u64;
     for h in &mut homes {
         let p = PathBuf::from(&h.path);
         if !h.present {
@@ -184,6 +189,8 @@ pub fn scan(root: &Path, cfg: &Config) -> HomeObservability {
         h.size_bytes = crate::versions::dir_size(&p);
         if h.kind == "instance" {
             homes_bytes = homes_bytes.saturating_add(h.size_bytes);
+        } else if h.kind == "official" {
+            official_home_bytes = official_home_bytes.saturating_add(h.size_bytes);
         }
     }
     let versions_bytes = crate::versions::dir_size(&root.join("versions"));
@@ -191,11 +198,17 @@ pub fn scan(root: &Path, cfg: &Config) -> HomeObservability {
     let webview_bytes = crate::versions::dir_size(&root.join("webview"));
     let shared_home_bytes = crate::versions::dir_size(&root.join("home"));
     let trash_bytes = crate::versions::dir_size(&root.join("trash"));
+    let backup_bytes = crate::versions::dir_size(&root.join("backup"));
+    let modpacks_bytes = crate::versions::dir_size(&root.join("modpacks"));
+    // 逻辑大小：versions/store 存在硬链接，合计可能高于实际磁盘占用。
     let total_bytes = versions_bytes
         .saturating_add(homes_bytes)
         .saturating_add(store_bytes)
         .saturating_add(webview_bytes)
         .saturating_add(shared_home_bytes)
+        .saturating_add(official_home_bytes)
+        .saturating_add(backup_bytes)
+        .saturating_add(modpacks_bytes)
         .saturating_add(trash_bytes);
     HomeObservability {
         homes,
@@ -205,6 +218,9 @@ pub fn scan(root: &Path, cfg: &Config) -> HomeObservability {
             store_bytes,
             webview_bytes,
             shared_home_bytes,
+            official_home_bytes,
+            backup_bytes,
+            modpacks_bytes,
             trash_bytes,
             total_bytes,
         },
@@ -302,6 +318,10 @@ mod tests {
         std::fs::write(root.join("store/pkg.bin"), vec![0u8; 512]).unwrap();
         std::fs::create_dir_all(root.join("webview/v1/_shared")).unwrap();
         std::fs::write(root.join("webview/v1/_shared/cache.bin"), vec![0u8; 256]).unwrap();
+        std::fs::create_dir_all(root.join("backup")).unwrap();
+        std::fs::write(root.join("backup/b.bin"), vec![0u8; 64]).unwrap();
+        std::fs::create_dir_all(root.join("modpacks")).unwrap();
+        std::fs::write(root.join("modpacks/m.bin"), vec![0u8; 32]).unwrap();
         std::fs::create_dir_all(root.join("home/sessions/--ws--/session-y")).unwrap();
         std::fs::write(
             root.join("home/sessions/--ws--/session-y/data.jsonl"),
@@ -320,6 +340,8 @@ mod tests {
         assert_eq!(obs.usage.store_bytes, 512);
         assert_eq!(obs.usage.webview_bytes, 256);
         assert_eq!(obs.usage.shared_home_bytes, 128);
+        assert_eq!(obs.usage.backup_bytes, 64);
+        assert_eq!(obs.usage.modpacks_bytes, 32);
         assert!(obs.usage.homes_bytes >= 2048);
         assert!(obs.usage.total_bytes >= 2048 + 512 + 256 + 128);
         let _ = std::fs::remove_dir_all(&root);

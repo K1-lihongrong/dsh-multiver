@@ -154,6 +154,7 @@ pub fn map_probe_error(kind: std::io::ErrorKind, raw: &str) -> String {
 /// 拼装原生提示文案（中英双语；`zh_first` 决定顺序）。
 ///
 /// 抽成纯函数便于单测：不依赖 Win32，也不依赖系统语言。
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn hint_text(exe_dir: &Path, log_dir: &Path, reason: &str, zh_first: bool) -> String {
     let zh = format!(
         "DSH 版本管理器无法在当前目录读写。\n\n\
@@ -200,6 +201,7 @@ pub fn ui_is_chinese() -> bool {
 }
 
 #[cfg(not(windows))]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn ui_is_chinese() -> bool {
     true
 }
