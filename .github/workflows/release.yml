@@ -80,7 +80,6 @@ jobs:
         run: pnpm test:e2e
 
   # ── Windows 单 exe + 插件 tgz ──
-  # Linux 明确不打包、不发布；Linux 只保留 ci.yml 的编译/测试。
   build:
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.plugin_tag)
@@ -137,7 +136,7 @@ jobs:
   # ── Linux AppImage（v0.4.3：内置 Node 22 + pnpm，离线只读挂载可启动）──
   build-linux:
     needs: verify
-    if: startsWith(github.ref, 'refs/tags/v*') || (github.event_name == 'workflow_dispatch' && !inputs.plugin_tag)
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.plugin_tag)
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
