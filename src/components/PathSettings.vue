@@ -6,6 +6,9 @@ import {
   pluginImportPreview,
   pluginImportApply,
   pluginImportRollback,
+  storagesSplitPreview,
+  storagesSplitApply,
+  storagesSplitRollback,
 } from "../api/settings.js";
 import { runMaintenance, setAutoMaintenance } from "../api/scan.js";
 import { exportBackup as exportBackupApi, previewImport, applyImport } from "../api/backup.js";
@@ -30,7 +33,12 @@ const rootInput = ref("");
 const maintBusy = ref("");
 // v0.4.1：插件导入（官方 desktop/web → 当前 home 的 web profile）
 const importPreview = ref(null);
+const lastImportResult = ref(null);
 const importBusy = ref(false);
+// v0.4.2 H1：storages 分流落地向导（读文件 → diff → 确认 → 备份 → 原子写入 → 回滚）
+const splitOpen = ref(false);
+const splitBusy = ref(false);
+const splitPreview = ref(null);
 const optDesktopOnly = ref(false);
 const optBridge = ref(true);
 const showAllDirs = ref(false); // 「展开全部」：显示 logs/webview/trash/assets
@@ -60,7 +68,8 @@ async function toggleOfficialHome(on) {
     // 防呆：首次开启时明确告知"不删数据、可恢复"
     const path = (props.state && props.state.official_home_dir) || "~/.dsh";
     const msg = t("paths.officialHomeConfirm", { path });
-    if (!window.confirm(msg)) return;
+    const ok = await ask(msg, { title: t("paths.useOfficialHome"), kind: "info" });
+    if (!ok) return;
     try {
       notify(await setUseOfficialHome(true));
       // 目录不存在时不静默：dsh 会自动创建，这里明确提示路径
@@ -81,6 +90,7 @@ async function toggleOfficialHome(on) {
 async function openPluginImport() {
   importBusy.value = true;
   try {
+    lastImportResult.value = null;
     importPreview.value = await pluginImportPreview(optDesktopOnly.value, optBridge.value);
   } catch (e) {
     notify("" + e);
@@ -104,7 +114,13 @@ async function applyPluginImport() {
   importBusy.value = true;
   try {
     const res = await pluginImportApply(optDesktopOnly.value, optBridge.value);
-    notify(t("paths.pluginImportDone", { n: res.applied.length }));
+    lastImportResult.value = res;
+    if (res.changed === false) {
+      notify(t("paths.pluginImportNoChanges"));
+    } else {
+      const n = Array.isArray(res.applied) ? res.applied.length : 0;
+      notify(t("paths.pluginImportDone", { n }));
+    }
     importPreview.value = null;
     emit("refresh");
   } catch (e) {
@@ -119,6 +135,7 @@ async function rollbackPluginImport() {
   try {
     notify(await pluginImportRollback());
     importPreview.value = null;
+    lastImportResult.value = null;
     emit("refresh");
   } catch (e) {
     notify("" + e);
@@ -200,6 +217,59 @@ async function importBackup() {
   }
 }
 
+
+// ── v0.4.2 H1：storages 分流向导 ──
+async function openStoragesSplit() {
+  splitOpen.value = true;
+  splitBusy.value = true;
+  try {
+    splitPreview.value = await storagesSplitPreview();
+  } catch (e) {
+    splitPreview.value = null;
+    notify("" + e);
+  } finally {
+    splitBusy.value = false;
+  }
+}
+
+async function applyStoragesSplit() {
+  if (!splitPreview.value) return;
+  const ok = await ask(t("paths.storagesSplitConfirm"), {
+    title: t("paths.storagesSplitTitle"),
+    kind: "warning",
+  });
+  if (!ok) return;
+  splitBusy.value = true;
+  try {
+    notify(await storagesSplitApply());
+    emit("refresh");
+    await openStoragesSplit();
+  } catch (e) {
+    notify("" + e);
+  } finally {
+    splitBusy.value = false;
+  }
+}
+
+async function rollbackStoragesSplit() {
+  const ok = await ask(t("paths.storagesSplitRollbackConfirm"), {
+    title: t("paths.storagesSplitTitle"),
+    kind: "warning",
+  });
+  if (!ok) return;
+  splitBusy.value = true;
+  try {
+    notify(await storagesSplitRollback());
+    emit("refresh");
+    await openStoragesSplit();
+  } catch (e) {
+    notify("" + e);
+  } finally {
+    splitBusy.value = false;
+  }
+}
+
+defineExpose({ openStoragesSplit, openPluginImport });
 /// unix 秒 -> 可读时间
 function fmtTs(sec) {
   if (!sec) return t("paths.never");
@@ -250,6 +320,44 @@ function fmtTs(sec) {
       />
       <span>{{ t("paths.useOfficialHome") }}</span>
     </label>
+    <!-- v0.4.2 H1：storages 分流落地向导（仅复用官方 DSH_HOME 时显示） -->
+    <div class="maint-rules storages-split-box" style="margin-top: -8px; margin-bottom: 14px;" v-if="state && state.use_official_dsh_home">
+      <div class="field-row">
+        <button class="btn small" :disabled="splitBusy" @click="openStoragesSplit">{{ t("paths.storagesSplitOpen") }}</button>
+        <span class="hint">{{ t("paths.storagesSplitHint") }}</span>
+      </div>
+      <div v-if="splitOpen && splitPreview" style="margin-top: 10px;">
+        <div><strong>{{ t("paths.storagesSplitTitle") }}</strong></div>
+        <template v-if="!splitPreview.applicable">
+          <div class="hint">{{ splitPreview.reason }}</div>
+        </template>
+        <template v-else>
+          <div class="hint">{{ t("paths.storagesSplitPatch") }}：<code class="inline-path">{{ splitPreview.patch_path }}</code></div>
+          <div class="hint">
+            {{ splitPreview.exists ? t("paths.storagesSplitFileExists") : t("paths.storagesSplitFileMissing") }}
+            · {{ splitPreview.has_marker ? t("paths.storagesSplitHasMarker") : t("paths.storagesSplitNoMarker") }}
+          </div>
+          <div v-for="w in splitPreview.warnings" :key="w" class="hint plugin-import-warn">{{ w }}</div>
+          <div v-if="splitPreview.changed" class="storages-split-diff">
+            <div
+              v-for="(d, i) in splitPreview.diff"
+              :key="i"
+              class="diff-line"
+              :class="'diff-' + d.kind"
+            >{{ d.kind === "add" ? "+ " : d.kind === "remove" ? "- " : "  " }}{{ d.text }}</div>
+          </div>
+          <div v-else class="hint">{{ t("paths.storagesSplitUpToDate") }}</div>
+          <div v-if="splitPreview.backup_path" class="hint">
+            {{ t("paths.storagesSplitBackup") }}：<code class="inline-path">{{ splitPreview.backup_path }}</code>
+          </div>
+          <div class="field-row" style="margin-top: 8px; flex-wrap: wrap;">
+            <button class="btn primary" v-if="splitPreview.changed" :disabled="splitBusy" @click="applyStoragesSplit">{{ t("paths.storagesSplitApply") }}</button>
+            <button class="btn" v-if="splitPreview.can_rollback" :disabled="splitBusy" @click="rollbackStoragesSplit">{{ t("paths.storagesSplitRollback") }}</button>
+            <button class="btn" @click="splitOpen = false">{{ t("paths.pluginImportCancel") }}</button>
+          </div>
+        </template>
+      </div>
+    </div>
     <div class="maint-rules" style="margin-top: -8px; margin-bottom: 14px;">
       <div>{{ t("paths.pluginImportHint") }}</div>
       <div class="field-row" style="margin-top: 8px;">
@@ -265,16 +373,41 @@ function fmtTs(sec) {
             · {{ e.name }}<span v-if="e.local_link" class="hint"> (link)</span><span v-if="e.desktop_only" class="hint"> (desktop-only)</span>
           </div>
         </div>
+        <div v-if="importPreview.change && importPreview.change.length">
+          {{ t("paths.pluginImportChange", { n: importPreview.change.length }) }}
+          <div v-for="e in importPreview.change" :key="e.name">
+            · {{ e.name }}：<span class="hint">{{ e.current_spec || "—" }} → {{ e.spec || "—" }}</span>
+            <span v-if="e.reason" class="hint">（{{ e.reason }}）</span>
+          </div>
+        </div>
         <div v-if="importPreview.skipped_desktop_only.length" class="hint">{{ t("paths.pluginImportSkipped", { n: importPreview.skipped_desktop_only.length }) }}</div>
         <div v-if="importPreview.already_present.length" class="hint">{{ t("paths.pluginImportAlready", { n: importPreview.already_present.length }) }}</div>
+        <div v-if="importPreview.needs_reinstall && importPreview.needs_reinstall.length" class="hint plugin-import-warn">
+          {{ t("paths.pluginImportNeedsReinstall", { n: importPreview.needs_reinstall.length }) }} {{ importPreview.needs_reinstall.join("、") }}
+        </div>
         <div v-if="importPreview.node_modules_action === 'junction'" class="hint">{{ t("paths.pluginImportNodeModules") }}：<code class="inline-path">{{ importPreview.node_modules_from }}</code></div>
         <div v-for="w in importPreview.warnings" :key="w" class="hint">{{ w }}</div>
         <label class="checkbox-row"><input type="checkbox" v-model="optDesktopOnly" @change="refreshPluginPreview" /><span>{{ t("paths.pluginImportDesktopOnly") }}</span></label>
         <label class="checkbox-row"><input type="checkbox" v-model="optBridge" @change="refreshPluginPreview" /><span>{{ t("paths.pluginImportBridge") }}</span></label>
         <div class="field-row" style="margin-top: 8px;">
-          <button class="btn primary" :disabled="importBusy || !importPreview.add.length" @click="applyPluginImport">{{ t("paths.pluginImportApply") }}</button>
+          <button class="btn primary" :disabled="importBusy || !(importPreview.add.length || (importPreview.change && importPreview.change.length) || importPreview.node_modules_action === 'junction')" @click="applyPluginImport">{{ t("paths.pluginImportApply") }}</button>
           <button class="btn" @click="importPreview = null">{{ t("paths.pluginImportCancel") }}</button>
         </div>
+      </div>
+      <div v-if="lastImportResult" class="maint-rules" style="margin-top: 10px;">
+        <div><strong>{{ t("paths.pluginImportResult") }}</strong></div>
+        <div class="hint">
+          {{ t("paths.pluginImportResultSummary", {
+            a: (lastImportResult.added || lastImportResult.applied || []).length,
+            c: (lastImportResult.changed_plugins || []).length,
+            s: (lastImportResult.already_consistent || []).length,
+            k: (lastImportResult.skipped_desktop_only || []).length,
+          }) }}
+        </div>
+        <div v-if="lastImportResult.needs_reinstall && lastImportResult.needs_reinstall.length" class="hint plugin-import-warn">
+          {{ t("paths.pluginImportNeedsReinstall", { n: lastImportResult.needs_reinstall.length }) }} {{ lastImportResult.needs_reinstall.join("、") }}
+        </div>
+        <div class="hint plugin-import-restart">{{ t("paths.pluginImportRestartHint") }}</div>
       </div>
     </div>
 
@@ -427,4 +560,8 @@ function fmtTs(sec) {
 .maint-actions .btn:hover:not(:disabled) { background: var(--accent-weak); border-color: var(--accent); }
 /* D22：维护按钮按下态跟随 .btn 统一（浅蓝底），此处仅保留主色描边 */
 .maint-actions .btn:active:not(:disabled) { background: var(--accent-weak); border-color: var(--accent); }
+.storages-split-diff { margin-top: 8px; max-height: 220px; overflow: auto; border: 1px solid var(--border, #3333); border-radius: 6px; padding: 6px 8px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre; }
+.diff-add { color: #1a7f37; background: rgba(46, 160, 67, 0.12); }
+.diff-remove { color: #cf222e; background: rgba(248, 81, 73, 0.12); }
+.diff-same { color: var(--text-3, #888); }
 </style>

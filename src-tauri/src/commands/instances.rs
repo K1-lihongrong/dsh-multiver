@@ -140,3 +140,18 @@ pub(crate) async fn scan_instance_size(
         .await
         .map_err(|e| format!("扫描实例占用失败：{e}"))
 }
+
+/// H6：按需扫描各 home 的会话数 / 最近会话时间 / 占用归因（只读目录元数据，带 60s 缓存）。
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn scan_home_observability(
+    ctx: tauri::State<'_, crate::AppCtx>,
+    force: Option<bool>,
+) -> Result<crate::home_observability::HomeObservability, String> {
+    let (cfg, dirs) = ctx.config_dirs();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::home_observability::scan_cached(&dirs.root, &cfg, force.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| format!("扫描会话与占用失败：{e}"))
+}

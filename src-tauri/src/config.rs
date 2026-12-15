@@ -441,6 +441,25 @@ impl Config {
         self.instances.iter().any(|i| &i.id == id)
     }
 
+    /// D23（v0.4.2）：从 `version_instances` 推导开启数据隔离的版本号列表。
+    ///
+    /// `isolated_versions` 字段自 v0.4.0 起只作为旧版降级读取的**只写镜像**，
+    /// 运行期判断一律走这里，避免镜像与实例表不一致时把隔离版本误判为共享 home。
+    pub fn isolated_version_names(&self) -> Vec<String> {
+        self.version_instances
+            .iter()
+            .filter(|(_, ids)| !ids.is_empty())
+            .map(|(v, _)| v.to_string())
+            .collect()
+    }
+
+    /// 某版本当前是否启用了数据隔离（= 至少挂载了一个实例）。
+    pub fn is_version_isolated(&self, version: &str) -> bool {
+        self.version_instances
+            .iter()
+            .any(|(v, ids)| v.as_str() == version && !ids.is_empty())
+    }
+
     /// 版本 -> 已挂载实例 id 列表（供 webview 两级清理使用）。
     pub fn mounted_map(&self) -> std::collections::HashMap<String, Vec<String>> {
         self.version_instances
@@ -1644,5 +1663,31 @@ mod tests {
         assert!(d.state.exists());
         assert!(d.webview.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod d23_derived_isolation_tests {
+    use super::*;
+
+    #[test]
+    fn isolated_versions_are_derived_from_instance_table() {
+        let mut cfg = Config::default();
+        let vid = VersionId::new("0.1.0").unwrap();
+        let iid = cfg.create_instance("A", 0).unwrap();
+        cfg.attach_instance(&vid, &iid).unwrap();
+        assert!(cfg.is_version_isolated("0.1.0"));
+        assert_eq!(cfg.isolated_version_names(), vec!["0.1.0".to_string()]);
+
+        // 即使只写镜像字段被清空或写脏，运行期判断仍以实例表为准。
+        cfg.isolated_versions.clear();
+        cfg.isolated_versions.push("9.9.9".to_string());
+        assert!(cfg.is_version_isolated("0.1.0"));
+        assert!(!cfg.is_version_isolated("9.9.9"));
+        assert_eq!(cfg.isolated_version_names(), vec!["0.1.0".to_string()]);
+
+        cfg.detach_instance(&vid, &iid).unwrap();
+        assert!(!cfg.is_version_isolated("0.1.0"));
+        assert!(cfg.isolated_version_names().is_empty());
     }
 }

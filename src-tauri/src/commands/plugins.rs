@@ -44,7 +44,7 @@ pub(crate) fn ds_list_plugins(
 ) -> Result<crate::dsplugins::DsPluginList, String> {
     let (cfg, dirs) = ctx.config_dirs();
     let home = crate::paths::resolve_home(&cfg, &dirs, &version);
-    let home_kind = if cfg.isolated_versions.iter().any(|v| v == &version) {
+    let home_kind = if cfg.is_version_isolated(&version) {
         "isolated"
     } else if cfg.use_official_dsh_home && crate::paths::official_dsh_home().is_some() {
         "official"
@@ -733,7 +733,15 @@ pub(crate) fn ds_shared_home_health(
     let sink = ctx.job_sink(app);
     let job = sink.create("health", &version);
     sink.progress(&job, "scanning", 0, None, None);
-    let report = crate::shared_home::scan(&home, &version);
+    let official = crate::paths::official_dsh_home();
+    let report = crate::shared_home::scan_full(
+        &home,
+        &version,
+        &dirs.root,
+        &dirs.versions,
+        &cfg,
+        official.as_deref(),
+    );
     sink.finish(&job, "shared home health scanned", None);
     Ok(report)
 }

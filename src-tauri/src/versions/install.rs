@@ -1,7 +1,9 @@
 //! 安装 / 卸载 / 错误分类（D5 拆分：原 versions.rs 的 install 相关）。
 use serde::Serialize;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// 安装进度事件（推给前端渲染阶段进度条 + 动态数字）。
 #[derive(Debug, Clone, Serialize)]
@@ -47,6 +49,232 @@ pub(crate) fn progress(step: usize, detail: String, fraction: f32) -> ProgressEv
         detail,
         fraction: fraction.clamp(0.0, 1.0),
     }
+}
+
+/// 安装日志每个版本保留的份数（超出按文件名时间序删最旧）。
+const MAX_INSTALL_LOGS_PER_VERSION: usize = 8;
+/// 安装失败时回显给用户的 pnpm 输出上限（字符数）；完整输出始终在安装日志里。
+const MAX_ERROR_OUTPUT_CHARS: usize = 8000;
+/// 启动维护清理超时 staging 的阈值：24 小时。
+pub const STAGING_MAX_AGE_SECS: u64 = 24 * 3600;
+
+/// 把版本号等转成安全的文件名片段（只保留 ASCII 字母数字与 `._-`）。
+fn sanitize_component(s: &str) -> String {
+    let out: String = s
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.is_empty() {
+        "unknown".to_string()
+    } else {
+        out
+    }
+}
+
+/// staging 目录名：以 `.` 开头，`list()` / `exists()` 一律忽略。
+fn staging_dir_name(version: &str) -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    format!(
+        ".staging-{}-{}-{}",
+        sanitize_component(version),
+        std::process::id(),
+        millis
+    )
+}
+
+/// 安装日志路径：`<root>/logs/install-<version>-<stamp>-<pid>.log`。
+fn install_log_path(logs_dir: &Path, version: &str) -> PathBuf {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let stamp = format!(
+        "{}-{:03}",
+        crate::logging::stamp_compact(now.as_secs()),
+        now.subsec_millis()
+    );
+    logs_dir.join(format!(
+        "install-{}-{}-{}.log",
+        sanitize_component(version),
+        stamp,
+        std::process::id()
+    ))
+}
+
+/// 安装日志写入器（I2 / GAP-031）。
+///
+/// 记录 pnpm 原始输出、每个观测到的阶段起止与耗时、退出码与总耗时。
+/// 所有写入失败静默，不得影响安装主流程。
+struct InstallLogger {
+    path: PathBuf,
+    file: Option<std::fs::File>,
+    start: Instant,
+    stages: Vec<(usize, Instant)>,
+}
+
+impl InstallLogger {
+    fn new(logs_dir: &Path, version: &str, registry: Option<&str>) -> Self {
+        crate::logging::ensure_dir(logs_dir);
+        let path = install_log_path(logs_dir, version);
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .ok();
+        let safe = sanitize_component(version);
+        // 保留该版本最近 N 份安装日志（当前这份已在磁盘上，会被计入）。
+        crate::logging::prune_old(
+            logs_dir,
+            &format!("install-{}-", safe),
+            ".log",
+            MAX_INSTALL_LOGS_PER_VERSION,
+        );
+        let mut logger = Self {
+            path,
+            file,
+            start: Instant::now(),
+            stages: Vec::new(),
+        };
+        logger.line(
+            "install",
+            &format!(
+                "开始安装 version={} registry={}",
+                version,
+                registry.unwrap_or("(默认)")
+            ),
+        );
+        logger
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// pnpm 原始输出行（逐行落盘并 flush，进程被强杀也能留下已有输出）。
+    fn raw(&mut self, line: &str) {
+        if let Some(f) = self.file.as_mut() {
+            let _ = writeln!(f, "[pnpm] {}", line);
+            let _ = f.flush();
+        }
+    }
+
+    /// 带时间戳 + 相对安装起点耗时的结构化日志行。
+    fn line(&mut self, tag: &str, msg: &str) {
+        let elapsed = self.start.elapsed().as_millis();
+        if let Some(f) = self.file.as_mut() {
+            let _ = writeln!(
+                f,
+                "[{}] [+{}ms] [{}] {}",
+                crate::logging::stamp_compact(crate::logging::now_secs()),
+                elapsed,
+                tag,
+                msg
+            );
+            let _ = f.flush();
+        }
+    }
+
+    /// 观测到新阶段：给上一阶段记结束耗时，给新阶段记开始。
+    fn begin_stage(&mut self, step: usize) {
+        if self.stages.last().map(|(s, _)| *s) == Some(step) {
+            return;
+        }
+        let now = Instant::now();
+        let name = |s: usize| STAGE_NAMES.get(s.saturating_sub(1)).copied().unwrap_or("");
+        if let Some((prev_step, prev_start)) = self.stages.last().copied() {
+            let ms = now.saturating_duration_since(prev_start).as_millis();
+            self.line(
+                "stage",
+                &format!("{} {} 结束 耗时={}ms", prev_step, name(prev_step), ms),
+            );
+        }
+        self.stages.push((step, now));
+        self.line("stage", &format!("{} {} 开始", step, name(step)));
+    }
+
+    /// 写入最后一阶段耗时与退出码汇总，并关闭文件。
+    fn finish(&mut self, exit_code: Option<i32>, success: bool) {
+        let now = Instant::now();
+        let name = |s: usize| STAGE_NAMES.get(s.saturating_sub(1)).copied().unwrap_or("");
+        if let Some((last_step, last_start)) = self.stages.last().copied() {
+            let ms = now.saturating_duration_since(last_start).as_millis();
+            self.line(
+                "stage",
+                &format!("{} {} 结束 耗时={}ms", last_step, name(last_step), ms),
+            );
+        }
+        let total = self.start.elapsed().as_millis();
+        self.line(
+            "result",
+            &format!(
+                "success={} exit_code={} total={}ms",
+                success,
+                exit_code
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| "none".to_string()),
+                total
+            ),
+        );
+        self.file = None;
+    }
+}
+
+/// 失败时保留 pnpm 输出尾部（关键错误通常在末尾），加省略提示。
+fn tail_excerpt(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    let tail: String = s
+        .chars()
+        .rev()
+        .take(max_chars)
+        .collect::<Vec<char>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("…（前文已省略，完整输出见安装日志）\n{}", tail)
+}
+
+/// 清理超过 `max_age` 的 `.staging-*` 半成品目录，返回被清理的目录名。
+/// 正常版本目录与其他文件不受影响；读不到修改时间的目录不删（保守）。
+pub fn cleanup_staging(versions_dir: &Path, max_age: Duration) -> Vec<String> {
+    let mut removed = Vec::new();
+    let Ok(rd) = std::fs::read_dir(versions_dir) else {
+        return removed;
+    };
+    let now = SystemTime::now();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.starts_with(".staging-") || !e.path().is_dir() {
+            continue;
+        }
+        let age = e
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| now.duration_since(t).ok());
+        if let Some(age) = age {
+            if age >= max_age && std::fs::remove_dir_all(e.path()).is_ok() {
+                removed.push(name);
+            }
+        }
+    }
+    removed.sort();
+    removed
+}
+
+/// 启动维护用：清理超过 24 小时的 staging 残留。
+pub fn cleanup_stale_staging(versions_dir: &Path) -> Vec<String> {
+    cleanup_staging(versions_dir, Duration::from_secs(STAGING_MAX_AGE_SECS))
 }
 
 /// 进度解析器（保存跨行状态，如依赖总数），供 install 逐行喂入。
@@ -250,15 +478,21 @@ fn read_lines_bytes<R: std::io::Read>(reader: R) -> Vec<Vec<u8>> {
 
 /// pnpm 的公共参数（目录选项 + reporter + 构建开关）。
 ///
-/// 抽成纯函数以便单测锁定两个易回归点：
+/// 抽成纯函数以便单测锁定三个易回归点：
 ///   - 目录选项必须用 `--config.xxx=value`（顶层 `--store-dir` 会报 Unknown option）
 ///   - 必须带 `--reporter=append-only`（默认 reporter 只发开始/完成两条 Progress，
 ///     阶段内 fraction 无从推进，进度会从 4% 直接跳到 90%）
+///   - 必须显式传 `--config.node-linker=hoisted`（pnpm 11 不再从项目 `.npmrc`
+///     读取该 pnpm 专属配置，只写 `.npmrc` 实际会按 isolated 安装）
 fn pnpm_common_args(store_dir: &Path, cache_dir: &Path, state_dir: &Path) -> Vec<String> {
     vec![
         // 注意：pnpm add 不接受顶层 --state-dir（报 Unknown option），
         // 统一改用 --config.xxx=value 形式，既不报错也保持"不污染全局目录"的意图。
         format!("--config.store-dir={}", store_dir.to_string_lossy()),
+        // I1（GAP-030）：pnpm 11.17 实测 `pnpm config get node-linker` 在只有项目
+        // `.npmrc` 时返回 undefined，安装结果 `.modules.yaml` 为 isolated。
+        // `--config.*` 是 pnpm add 接受的显式覆盖形式；保留 `.npmrc` 兼容旧 pnpm。
+        "--config.node-linker=hoisted".to_string(),
         format!("--config.cache-dir={}", cache_dir.to_string_lossy()),
         format!("--config.state-dir={}", state_dir.to_string_lossy()),
         // append-only reporter 比默认多输出下载/写入过程中的中间 Progress 行
@@ -318,6 +552,10 @@ pub fn parse_stage(line: &str) -> Option<&'static str> {
 }
 
 /// 安装指定版本。on_progress 用于推送阶段进度。返回 (是否成功, 消息)
+///
+/// I2（GAP-031）：实际安装发生在 `versions/.staging-*`，全部成功后再原子 rename
+/// 到 `versions/<version>`。失败/中断只会留下 staging（`list()` 忽略），不会把
+/// 半成品当作已安装版本。过程日志写入 `<root>/logs/install-*.log`。
 pub fn install(
     versions_dir: &Path,
     store_dir: &Path,
@@ -331,46 +569,107 @@ pub fn install(
     if target.join("node_modules").exists() {
         return (false, format!("版本 {} 已安装", version));
     }
-    on_progress(&progress(1, String::new(), 0.0));
-    if let Err(e) = std::fs::create_dir_all(&target) {
-        return (false, format!("创建目录失败: {}", e));
+    let logs_dir = versions_dir
+        .parent()
+        .map(|p| p.join("logs"))
+        .unwrap_or_else(|| versions_dir.to_path_buf());
+    let mut logger = InstallLogger::new(&logs_dir, version, registry);
+
+    // 旧版本遗留的半成品目录（无 node_modules）：清掉后再装，避免挡住 rename。
+    if target.exists() {
+        logger.line("cleanup", &format!("清理旧半成品目录 {}", target.display()));
+        if let Err(e) = std::fs::remove_dir_all(&target) {
+            let msg = format!(
+                "清理旧半成品目录失败: {}\n\n安装日志：{}",
+                e,
+                logger.path().display()
+            );
+            logger.line("error", &msg);
+            logger.finish(None, false);
+            return (false, msg);
+        }
     }
+
+    let staging = versions_dir.join(staging_dir_name(version));
+    if staging.exists() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+
+    on_progress(&progress(1, String::new(), 0.0));
+    logger.begin_stage(1);
+    logger.line("staging", &format!("staging={}", staging.display()));
+    if let Err(e) = std::fs::create_dir_all(&staging) {
+        let msg = format!(
+            "创建目录失败: {}\n\n安装日志：{}",
+            e,
+            logger.path().display()
+        );
+        logger.line("error", &msg);
+        logger.finish(None, false);
+        return (false, msg);
+    }
+
+    logger.begin_stage(2);
     // 写入一个最小的 package.json
     let pkg = format!(
         "{{\n  \"name\": \"dsh-{}\",\n  \"private\": true,\n  \"version\": \"0.0.0\"\n}}\n",
         version
     );
-    if let Err(e) = std::fs::write(target.join("package.json"), pkg) {
-        return (false, format!("写入 package.json 失败: {}", e));
+    if let Err(e) = std::fs::write(staging.join("package.json"), pkg) {
+        let _ = std::fs::remove_dir_all(&staging);
+        let msg = format!(
+            "写入 package.json 失败: {}\n\n安装日志：{}",
+            e,
+            logger.path().display()
+        );
+        logger.line("error", &msg);
+        logger.finish(None, false);
+        return (false, msg);
     }
     // 关键：hoisted 链接模式。dsh 的运行时按 Node 常规方式解析依赖，
     // pnpm 默认的符号链接结构会导致 "Cannot find package" 错误。
     // hoisted 生成扁平化的真实 node_modules（兼容 dsh），
     // 同时底层仍用 store 硬链接，保持磁盘去重。
+    // 注意：pnpm 11 不再从项目 .npmrc 读取该配置，真正生效的是
+    // pnpm_common_args 里的 `--config.node-linker=hoisted`；此处保留 .npmrc 兼容旧 pnpm。
     if let Err(e) = std::fs::write(
-        target.join(".npmrc"),
+        staging.join(".npmrc"),
         "node-linker=hoisted
 ",
     ) {
-        return (false, format!("写入 .npmrc 失败: {}", e));
+        let _ = std::fs::remove_dir_all(&staging);
+        let msg = format!(
+            "写入 .npmrc 失败: {}\n\n安装日志：{}",
+            e,
+            logger.path().display()
+        );
+        logger.line("error", &msg);
+        logger.finish(None, false);
+        return (false, msg);
     }
 
     on_progress(&progress(2, String::new(), 0.0));
 
     let spec = format!("@deepseek-ai/dsh@{}", version);
     let mut cmd = pnpm_command();
-    cmd.current_dir(&target)
+    cmd.current_dir(&staging)
         .arg("add")
         .arg(&spec)
         .args(pnpm_common_args(store_dir, cache_dir, state_dir))
         // 其余固定参数见 pnpm_common_args（抽出以便单测锁定回归点）
         .arg("--config.dangerouslyAllowAllBuilds=true");
     // 可选：自定义 npm 源（换源重试用）
+    let mut registry_label = "(默认)".to_string();
     if let Some(reg) = registry {
         if !reg.trim().is_empty() {
             cmd.arg(format!("--config.registry={}", reg.trim()));
+            registry_label = reg.trim().to_string();
         }
     }
+    logger.line(
+        "command",
+        &format!("pnpm add {} registry={}", spec, registry_label),
+    );
     // 运行时适配（v0.2.9）：若系统缺 Node/pnpm，把便携运行时目录注入子进程 PATH，
     // 使 pnpm 能用便携 Node 运行（root 由 versions_dir 的父目录推出）。
     if let Some(root) = versions_dir.parent() {
@@ -382,12 +681,20 @@ pub fn install(
         .stderr(std::process::Stdio::piped());
 
     on_progress(&progress(3, String::new(), 0.0));
+    logger.begin_stage(3);
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&target);
-            return (false, format!("启动 pnpm 失败: {}", e));
+            let _ = std::fs::remove_dir_all(&staging);
+            let msg = format!(
+                "启动 pnpm 失败: {}\n\n安装日志：{}",
+                e,
+                logger.path().display()
+            );
+            logger.line("error", &msg);
+            logger.finish(None, false);
+            return (false, msg);
         }
     };
 
@@ -423,9 +730,12 @@ pub fn install(
     let mut collected = String::new();
     let mut parser = ProgressParser::new();
     for line in rx {
+        // 先落原始输出：即使后面解析/分类失败，也有完整现场。
+        logger.raw(&line);
         collected.push_str(&line);
         collected.push('\n');
         if let Some((step, detail, frac)) = parser.parse(&line) {
+            logger.begin_stage(step);
             let advanced = step > last_step;
             let detail_changed = detail != last_detail;
             let frac_moved = (frac - last_frac).abs() >= 0.003;
@@ -445,17 +755,42 @@ pub fn install(
     }
 
     let status = child.wait();
-    let ok = matches!(status, Ok(s) if s.success());
+    let ok = matches!(&status, Ok(s) if s.success());
+    let exit_code = status.as_ref().ok().and_then(|s| s.code());
     if ok {
-        on_progress(&progress(INSTALL_TOTAL_STEPS, String::new(), 1.0));
-        (true, format!("已安装 {}", version))
+        // 成功：原子 rename 到正式版本目录（同一卷内瞬时完成）。
+        match std::fs::rename(&staging, &target) {
+            Ok(()) => {
+                logger.line("rename", &format!("staging -> {}", target.display()));
+                logger.begin_stage(INSTALL_TOTAL_STEPS);
+                logger.finish(exit_code, true);
+                on_progress(&progress(INSTALL_TOTAL_STEPS, String::new(), 1.0));
+                (true, format!("已安装 {}", version))
+            }
+            Err(e) => {
+                logger.line("error", &format!("staging 落盘失败: {}", e));
+                let cleaned = std::fs::remove_dir_all(&staging);
+                logger.line("cleanup", &format!("清理 staging：{:?}", cleaned));
+                logger.finish(exit_code, false);
+                let msg = format!(
+                    "安装完成但无法写入版本目录: {}\n\n安装日志：{}",
+                    e,
+                    logger.path().display()
+                );
+                (false, msg)
+            }
+        }
     } else {
-        // 失败时清理残缺目录
-        let _ = std::fs::remove_dir_all(&target);
-        (false, friendly_error(collected.trim()))
+        // 失败/被打断：只清理 staging，不碰正式版本目录。
+        logger.line("error", &format!("pnpm 退出异常: {:?}", status));
+        let cleaned = std::fs::remove_dir_all(&staging);
+        logger.line("cleanup", &format!("清理 staging：{:?}", cleaned));
+        logger.finish(exit_code, false);
+        let mut msg = friendly_error(collected.trim());
+        msg.push_str(&format!("\n\n安装日志：{}", logger.path().display()));
+        (false, msg)
     }
 }
-
 /// 错误分类（供前端决定弹哪种提示）。
 pub fn classify_error(raw: &str) -> &'static str {
     // 私有包下架：ERR_PNPM_FETCH_404 且涉及 @deepseek-ai/*
@@ -488,22 +823,24 @@ pub fn classify_error(raw: &str) -> &'static str {
 
 /// 把原始错误转成更易懂的提示
 fn friendly_error(raw: &str) -> String {
+    // 分类基于完整原文；展示给用户的原始信息按上限截断（完整内容在安装日志里）。
+    let shown = tail_excerpt(raw, MAX_ERROR_OUTPUT_CHARS);
     if raw.contains("ERR_PNPM_NO_MATCHING_VERSION")
         || raw.contains("No matching version found")
         || raw.contains("ERR_PNPM_NO_VERSIONS")
     {
         format!(
             "该版本依赖的子包在当前 npm 源缺失（可能是镜像源未同步，或版本发布不完整），无法安装。\n可切换官方源重试；若仍失败请换一个版本。\n\n原始信息：\n{}",
-            raw
+            shown
         )
     } else if raw.contains("ERR_PNPM_FETCH") || raw.contains("UND_ERR") || raw.contains("ETIMEDOUT")
     {
         format!(
             "网络连接失败，请检查网络或稍后重试。\n\n原始信息：\n{}",
-            raw
+            shown
         )
     } else {
-        format!("安装失败：\n{}", raw)
+        format!("安装失败：\n{}", shown)
     }
 }
 
@@ -555,8 +892,12 @@ pub fn uninstall_fast(versions_dir: &Path, trash_dir: &Path, version: &str) -> (
     }
 }
 
-/// 查询某个版本是否有效
+/// 查询某个版本是否有效。
+/// `.` 开头的目录（如 `.staging-*` 半成品）一律不算已安装版本。
 pub fn exists(versions_dir: &Path, version: &str) -> bool {
+    if version.is_empty() || version.starts_with('.') {
+        return false;
+    }
     versions_dir.join(version).join("node_modules").exists()
 }
 
@@ -613,6 +954,29 @@ mod read_lines_bytes_tests {
         assert!(
             args.iter().any(|a| a == "--reporter=append-only"),
             "缺少 append-only reporter，进度条会失去阶段内推进：{:?}",
+            args
+        );
+    }
+
+    /// 回归测试（v0.4.2 I1 / GAP-030）：必须显式传 `--config.node-linker=hoisted`。
+    ///
+    /// pnpm 11 起不再从项目 `.npmrc` 读取 `node-linker`，只写 `.npmrc` 实际会按
+    /// isolated 安装（数万硬链接 + 数千 junction）。该参数是 dsh 正常解析依赖的前提。
+    #[test]
+    fn pnpm_args_enable_hoisted_node_linker() {
+        let dir = std::path::Path::new("/tmp/x");
+        let args = pnpm_common_args(dir, dir, dir);
+        assert!(
+            args.iter().any(|a| a == "--config.node-linker=hoisted"),
+            "缺少 --config.node-linker=hoisted（pnpm 11 会按 isolated 安装）：{:?}",
+            args
+        );
+        assert_eq!(
+            args.iter()
+                .filter(|a| a.starts_with("--config.node-linker"))
+                .count(),
+            1,
+            "node-linker 参数应只出现一次：{:?}",
             args
         );
     }
@@ -736,5 +1100,126 @@ mod classify_tests {
     #[test]
     fn unknown_falls_through() {
         assert_eq!(classify_error("something totally unexpected"), "unknown");
+    }
+}
+
+#[cfg(test)]
+mod i2_install_logging_tests {
+    use super::*;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "dsh-install-i2-{}-{}-{}",
+            tag,
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn staging_name_is_hidden_and_sanitized() {
+        let name = staging_dir_name("0.3.0-rc.2");
+        assert!(name.starts_with(".staging-"), "name={name}");
+        assert!(name.contains("0.3.0-rc.2"));
+        let weird = staging_dir_name("../evil/版本");
+        assert!(weird.starts_with(".staging-"));
+        assert!(
+            !weird.contains('/') && !weird.contains('\\'),
+            "name={weird}"
+        );
+    }
+
+    #[test]
+    fn log_path_is_sanitized_and_in_logs_dir() {
+        let logs = tmp_dir("logpath");
+        let p = install_log_path(&logs, "0.3.0/坏");
+        assert_eq!(p.parent().unwrap(), logs.as_path());
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.starts_with("install-0.3.0__-"), "name={name}");
+        assert!(name.ends_with(".log"), "name={name}");
+        assert!(!name.contains('/'));
+        let _ = std::fs::remove_dir_all(&logs);
+    }
+
+    #[test]
+    fn cleanup_staging_only_removes_old_hidden_staging_dirs() {
+        let base = tmp_dir("cleanup");
+        let versions = base.join("versions");
+        std::fs::create_dir_all(versions.join(".staging-0.3.0-1").join("node_modules")).unwrap();
+        std::fs::create_dir_all(versions.join("0.1.0").join("node_modules")).unwrap();
+        std::fs::write(versions.join("note.txt"), b"x").unwrap();
+
+        // 阈值 1 小时：刚创建的 staging 不删。
+        assert!(cleanup_staging(&versions, Duration::from_secs(3600)).is_empty());
+        assert!(versions.join(".staging-0.3.0-1").exists());
+
+        // 阈值 0：清理 staging，但不动正式版本与普通文件。
+        let removed = cleanup_staging(&versions, Duration::ZERO);
+        assert_eq!(removed, vec![".staging-0.3.0-1".to_string()]);
+        assert!(!versions.join(".staging-0.3.0-1").exists());
+        assert!(versions.join("0.1.0").join("node_modules").exists());
+        assert!(versions.join("note.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn list_and_exists_ignore_staging_half_products() {
+        let base = tmp_dir("list");
+        let versions = base.join("versions");
+        // 半成品 staging 里已经有 node_modules，也不能被当作已安装版本
+        std::fs::create_dir_all(versions.join(".staging-0.2.0-99").join("node_modules")).unwrap();
+        std::fs::create_dir_all(versions.join("0.1.0").join("node_modules")).unwrap();
+
+        let got = crate::versions::list(&versions, None, &[]);
+        assert_eq!(got.len(), 1, "只应列出正式版本：{:?}", got);
+        assert_eq!(got[0].version, "0.1.0");
+        assert!(!crate::versions::exists(&versions, ".staging-0.2.0-99"));
+        assert!(crate::versions::exists(&versions, "0.1.0"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tail_excerpt_caps_and_keeps_tail() {
+        let short = "hello";
+        assert_eq!(tail_excerpt(short, 10), "hello");
+        let long: String = "字".repeat(50) + "TAIL";
+        let got = tail_excerpt(&long, 10);
+        assert!(got.contains("前文已省略"));
+        assert!(got.ends_with("TAIL"));
+        // 截断后保留的原文部分不超过上限
+        let kept = got.rsplit('\n').next().unwrap();
+        assert_eq!(kept.chars().count(), 10);
+
+        // 分类仍基于完整原文，不因展示截断而丢失错误码
+        let raw = format!("ERR_PNPM_NO_MATCHING_VERSION {}", "x".repeat(20000));
+        let msg = friendly_error(&raw);
+        assert!(msg.contains("npm 源缺失"));
+        assert!(msg.chars().count() < 9000, "len={}", msg.chars().count());
+    }
+
+    #[test]
+    fn install_logger_records_raw_output_stages_and_result() {
+        let logs = tmp_dir("logger");
+        let mut logger =
+            InstallLogger::new(&logs, "0.3.0-rc.2", Some("https://registry.npmjs.org"));
+        logger.line("command", "pnpm add @deepseek-ai/dsh@0.3.0-rc.2");
+        logger.begin_stage(3);
+        logger.raw("Progress: resolved 1, reused 0, downloaded 1, added 0");
+        logger.begin_stage(4);
+        logger.finish(Some(0), true);
+        let path = logger.path().to_path_buf();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("开始安装 version=0.3.0-rc.2"));
+        assert!(text.contains("[pnpm] Progress: resolved 1"));
+        assert!(text.contains("3 启动 pnpm 结束 耗时="));
+        assert!(text.contains("4 解析依赖 开始"));
+        assert!(text.contains("success=true exit_code=0 total="));
+        let _ = std::fs::remove_dir_all(&logs);
     }
 }

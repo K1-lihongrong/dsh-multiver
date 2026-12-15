@@ -66,8 +66,10 @@ fn alive_versions(versions_dir: &Path) -> std::collections::HashSet<String> {
     let mut alive = std::collections::HashSet::new();
     if let Ok(rd) = std::fs::read_dir(versions_dir) {
         for e in rd.flatten() {
-            if e.path().is_dir() {
-                alive.insert(e.file_name().to_string_lossy().to_string());
+            let name = e.file_name().to_string_lossy().to_string();
+            // I2：`.staging-*` 等隐藏目录不是版本，不能算存活版本。
+            if !name.starts_with('.') && e.path().is_dir() {
+                alive.insert(name);
             }
         }
     }

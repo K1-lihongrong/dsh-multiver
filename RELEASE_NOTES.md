@@ -1,51 +1,48 @@
-# v0.4.1
+# v0.4.2
 
-2026-12-11 发布。本次为「启动防呆 + 安全模式」补丁版：放错目录会给出可读提示，主界面起不来时仍有独立救援入口；同时修复 GAP-025 的启动与磁盘开销问题。
+2026-12-15 发布。本次为 v0.4.1 的收尾补丁 +「复用官方 DSH_HOME 的可靠性」+「dsh 版本安装链路修复」，不修改 `config.json` 结构、不升 `schema_version`、不改 CLI 非 `--json` 输出与隔离/共享语义。
 
 ## 新增
 
-- **启动位置防呆（GAP-021）**：在初始化 Tauri / WebView2 之前探测 exe 目录可写性（创建 → 写入 → 重命名 → 删除临时文件），并识别 DSH workspace 的低完整性标签（Mandatory Label Low + NW，实测这是该目录下 WebView2 `0x800700AA` 的真正成因）。不可写（DSH workspace 的沙箱 ACL、`C:\Program Files`、只读目录）时用系统原生对话框说明程序路径、失败原因、正确放置位置与日志位置，然后干净退出；不再黑屏或只看到 `0x800700AA` / `0x8000FFFF`。正常目录零行为变化：不弹窗、不留文件、不增加启动延迟。
-- **安全模式（GAP-024，救援模式）**：主界面（Vue + WebView2）起不来时的最后入口，独立于主界面。
-  - 进入：`--safe-mode` 手动进入；连续 3 次非正常退出后第 4 次自动进入；主界面 30 秒未完成 `app_ready` 握手时自动打开（不关闭主窗口）；`config.json` 损坏回退默认时进入。
-  - 窗口：独立窗口、原生标题栏、760×620、可缩放；加载随 exe 打包的静态页（不加载 Vue、不启动 dsh、不发网络请求）；独立 WebView2 数据目录 `<数据根>/state/safe-mode-webview`（创建失败退回 `%TEMP%`）；界面 5 语，跟随系统语言。
-  - 内容：进入原因、环境信息（程序路径 / 数据根 / 日志目录 / 已安装版本 / 实例数 / 系统 / 磁盘剩余 / WebView2 状态 / 连续失败次数）、最近错误（`logs/app.log` 尾部，token / sk- / Cookie 已脱敏）、修复动作、重装指引。
-  - 修复动作（全部二次确认，写入 `<数据根>/state/safe-repair.json`，在下次启动最前面执行；破坏性动作不直接删除，清理目录移入 `<数据根>/trash/safe-reset-<时间戳>/`，重置配置备份到 `backup/`）：导出脱敏诊断包（`<程序目录>/backup/diagnostics-<时间戳>.zip`）、重置配置（备份到 `backup/` 后写回默认；`versions/`、`homes/` 保留）、重置 WebView2 数据（主窗口与内嵌窗口，含主题 / 语言偏好）、初始化工作环境（`versions/` `home/` `homes/` `store/` `cache/` `state/` `webview/` `logs/` 与 `config.json` 移入 trash 并重建；`assets/`、未知文件、exe 保留）、卸载重装指引（含下载页链接与部署步骤：放到普通可写目录、替换 exe、修复/重装 WebView2 的入口）。
-  - 退出：「继续正常启动」清空失败计数、重建 / 聚焦主窗口并关闭安全模式窗口；直接关闭安全模式窗口也可，没有主窗口时进程干净退出。
-  - 安全约束：不自动删数据、不修改 ACL、不删除 exe；不碰官方 `~/.dsh`、`assets/` 与数据根下的未知文件。
-- **插件导入（GAP-025 配套）**：路径设置新增说明——复用官方 DSH_HOME 时内嵌窗口读取 `~/.dsh/profiles/web`，桌面版插件在 `profiles/desktop`，不会自动出现；提供「导入插件到 web profile」：合并官方 desktop/web 的插件清单到当前 home 的 web profile（仅 dependencies 与 bundles；node_modules 用 junction 链接到 desktop，免重装；桌面专属 `@deepseek-ai/dsh-experimental-*` 默认跳过；写前备份、可撤销）。
-- **窄窗标题栏（GAP-023）**：顶栏保持单行，三键用 `margin-left:auto` + `flex:0 0 auto` 固定在右上角，不再被根目录行挤到第二行；根目录行可收缩，窗口窄于 720px 时自动隐藏，品牌标题省略。三键顺序、图标与行为不变。
-- **GAP-025 启动 / 磁盘开销修复**：
-  - 旧布局 WebView2 回收：版本仍存在但只有 `EBWebView` 旧布局时，该目录也判为孤儿并回收（实测可回收约 794 MB）。
-  - `store prune` 节流修正：「开始即写尝试时间戳」，失败也记录，避免每次启动重跑全量 prune；延迟从 30 秒改为启动后 180 秒执行，避开 dsh 启动与插件安装的 IO 高峰。
-  - 插件面板默认选中 `web` profile（CLI 可管理），`desktop` 在列表与下拉中标注「桌面端专用，CLI 不可管理」。
+- **storages 分流向导（GAP-026 H1）**：路径设置在复用官方 `DSH_HOME` 时读取 `~/.dsh/cordis.patch.yml`，只维护 `# dsh-multiver:storages-split:begin/end` 标记段，先展示 diff；确认后备份到 `<数据根>/backup/cordis-patch-<时间戳>.yml`，临时文件原子替换，无变化时不写盘；支持回滚（先保存当前补丁，再逐字节还原；原先不存在则删除补丁）。已有手工分流补丁（无标记段）时不重复追加、不接管，未分流提示也不误报；0.1.x 等不支持 home 层补丁的版本会提示改用数据隔离。
+- **未分流一次性提示（GAP-026 H3）**：复用官方 home、启动过 ≥2 个版本且补丁未含标记时，主界面顶部显示非阻塞提示条；「去开启分流」打开向导；仅点「不再提示」才写状态文件，仅展示不写文件、不阻塞启动。
+- **可操作健康检查（GAP-027 H2）**：共享 home 体检升级为「原因 / 风险 / 建议 / 动作」清单：重建 web `node_modules` 链接、跳转增量插件导入、回收旧布局 `EBWebView` / 孤立 webview / 闲置共享 home / 回收站（二次确认后移入 trash 或清空）、本地包失效指引、不兼容 bundle 指引（包名/版本/要求范围，不自动卸载）、SenseVoice 大模型检测。
+- **插件导入持续同步（GAP-028 H4 / P3）**：四类分类（新增 / 变更 / 已一致 / 桌面独有跳过）；重复导入幂等，无变化时不重写 `package.json`、不重建链接、不覆盖回滚状态；导入后校验 `node_modules` 可解析性，不可解析列为「需重装」；完成后提示「重启 dsh 或重新打开内嵌窗口后生效」，保留撤销。
+- **会话与占用可观测（GAP-029 H6）**：实例管理面板与体检内按需扫描各 home 的会话数、最近会话时间（只读 `sessions/` 目录元数据，不读消息内容）与占用归因（versions / homes / store / webview / 共享 home / trash）；60 秒缓存，不常驻扫描。
+- **安装链路修复（I1–I4）**：
+  - **I1**：pnpm 显式传 `--config.node-linker=hoisted`（pnpm 11 不再从项目 `.npmrc` 读取该配置），新装版本使用扁平 `node_modules`，不再产生 `.pnpm` 虚拟库 junction 膨胀。
+  - **I2**：安装日志落盘 `<数据根>/logs/install-<版本>-<时间戳>-<pid>.log`（pnpm 原始输出 + 阶段耗时 + 退出码），失败提示附日志路径；安装改在 `versions/.staging-*` 进行，成功后原子 rename，失败/中断不再留下被误判为已安装的半成品；启动维护清理超过 24 小时的 staging。
+  - **I3**：安装写入阶段提示高磁盘 IO 与杀软排除建议（`versions/`、`store/`、`home/speech-to-text/`）；体检可识别 SenseVoice >100MB 模型并说明每次启动完整 SHA-256 校验，用户确认后可移入 `<数据根>/backup/sensevoice/...` 并可从原路径一键恢复，不自动删除或关闭插件。
+  - **I4**：安装进度显示当前阶段已用时；解析/下载 60 秒无明显进展给出非阻塞换源提示与内置镜像选择（记住选择，下次安装/重试生效，不中断当前 pnpm）；写入阶段固定提醒高 IO/勿关闭程序，30 秒无进展追加关闭同步盘/杀软/其它安装器建议；完成页提示首次启动可能较慢，并提供可选「预热启动一次」（仅点击才启动，默认不自动拉起）。
 
-## 行为变更
+## 修复与收口
 
-- 主窗口改为程序化创建（`tauri.conf.json` 的窗口 `create: false`），安全模式因此可以跳过主窗口直接打开兜底窗口。
-- 新增 `--safe-mode` 命令行参数：GUI 专用，在 CLI 分流之前识别；管理器已运行时会在现有进程打开安全模式窗口，不新开第二个管理器。
-- 启动失败计数写入 `<数据根>/state/startup.json`；正常退出或前端 `app_ready` 后清零。
-- `store prune` 在启动后 180 秒执行（原 30 秒）；失败时写入的是尝试时间戳，不再导致下次启动立即重跑。
+- **D23**：运行期读取 `isolated_versions` 的位置全部改从 `version_instances` 推导，字段保留为只写降级镜像；字段删除与 schema 升版仍延后 v0.5.0。
+- **D24**：删除无调用方的 `list_running_versions` 命令及 bindings / API 包装。
+- **启动边界（P2）**：WebView2 缺失时普通启动与 `--safe-mode` 都只提示一次并干净退出，清除失败计数；安全模式窗口自身创建失败时重置计数，不再递归进入同样起不来的安全模式；补主窗口创建失败、app_ready 后被强杀、只读目录 / ACL 拒绝、便携模式 `root == exe 目录` 等测试。
+- **工程（P5）**：`packageManager` 与 CI/release workflow 固定 pnpm 11.17.0；i18n E2E 补 zh-TW 用例；插件导入/回滚测试在 Windows 与 Linux CI job 均运行。
 
-## 修复
+## 文档
 
-- 主窗口创建失败的原生提示按错误码分流：`0x800700AA` 说明 WebView2 用户数据目录被残留进程（`msedgewebview2`）占用，给出结束进程、等待 5~10 秒重试的步骤与数据目录路径；`0x8000FFFF` 指向用 `--safe-mode` 进入安全模式并重置 WebView2 数据；其他错误才提示检查 WebView2 安装与运行目录。此前一律提示「检查 WebView2 是否安装」，会把「目录被占用」误诊为「没安装」。
-- GUI 的 `set_root` 与 CLI 对齐：先创建目录并做可写探测，成功后保存配置；失败时提示目录不可写，不再先落盘再报错。
-- `config.json` 损坏回退默认时，本次启动进入安全模式并说明「原文件已重命名保留、配置已回退」，而不是只写日志。
+- 五语使用手册新增「v0.4.2 新增：官方 home 可靠性、安装预期与磁盘 IO」；README 五语补能力亮点。
+- `docs/问题日志查看指南.md` 补安装日志、resmon 磁盘进程排查（`node.exe` / `MsMpEng.exe` / `msedgewebview2.exe`）、SenseVoice 校验、不兼容插件清理、旧版本与 store prune 指引。
+- `docs/交互设计约定.md` 新增 §2.16；`docs/开发缺口.md` GAP-026 ~ GAP-033 标为已修复；`docs/技术债.md` D23 / D24 收口。
+
+## 明确不做
+
+- 不自动改写 `~/.dsh/cordis.patch.yml`；不自动卸载/禁用不兼容插件；不自动删除或移动用户模型；不自动中断安装换源；不默认预热启动 dsh。
+- 内嵌窗口网页翻译（P4 spike）：DSH Web 右侧栏是跨域 iframe，Tauri 当前未暴露 WebView2 全帧注入，翻译请求还需 Rust 代理绕 CORS；0.5 人日预算内未达到真实外链页面通过标准，结论为「不做」，不进入 v0.5 默认范围。
 
 ## 验证
 
-- Rust 单测 296 passed / 1 ignored；`cargo fmt --check` 与 `cargo clippy -D warnings` 通过。
-- E2E 85 passed（新增插件导入用例）。
-- `pnpm build` 通过。
-- Windows 实机冒烟（debug + release 打包产物）：主窗口正常启动；`--safe-mode` 打开独立安全模式窗口；独立 WebView2 数据目录已创建；release exe 10.85 MB（预算 ≤ 12 MB）。
-- 修复意图实机验证：写入 `reset_webview` 意图后重启，`webview/` 与主窗口 WebView2 数据被移入 `trash/safe-reset-<时间戳>/`，意图文件被消费。
-- 启动守卫实机验证：连续 3 次非正常退出后自动进入安全模式；`config.json` 损坏时自动进入安全模式，且原文件保留为 `config.json.broken-<时间戳>`。
-- 白屏看门狗实机验证：用调试开关 `DSH_MULTIVER_BLOCK_APP_READY=1` 阻断前端握手、`DSH_MULTIVER_APP_READY_TIMEOUT_SECS=4` 缩短超时，4 秒后安全模式窗口打开且主窗口未被关闭，`logs/app.log` 记录「主界面 4 秒内未就绪（白屏看门狗）」。
-
-## 运行位置
-
-便携版请放在**普通可写目录**运行。不要放在 DSH workspace（其沙箱 ACL 会阻止 WebView2 初始化）、`C:\Program Files` 或只读目录，否则可能出现无法启动或配置保存失败。exe 所在目录必须可写。v0.4.1 起，目录不可写时启动会先用原生对话框说明原因与正确做法；主界面起不来时可用 `--safe-mode` 进入安全模式。
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 干净。
+- `cargo test --lib`：336 passed / 1 ignored（基线 296）；`staged_failures` 4 passed；`contracts` 4 passed / 1 ignored；E2E：91 passed（基线 85）；`check-i18n` 五语 541 keys 无泄漏；`check-commands` 91 个命令契约一致；`pnpm build` 通过。
+- 本地打包 `pnpm tauri build --no-bundle` 成功：`dsh-multiver.exe` **11,724,288 B（11.18 MiB，≤ 12 MB 预算）**，SHA256 `B72AFCC5CF678F3228E5C5C5444B16110997D4AB27EC390D5FE9CBF87E3EABDA`；已复制到实机测试根 `E:\.LLM-AGENTS\deepseek-harness\dsh-multiver.exe` 供验收。
+- 发布包 CLI 冒烟：`dsh-multiver.exe version` → `dsh-multiver 0.4.2`；`list` 正确列出测试根版本；GUI 启动 6 秒内主窗口标题 `DSH 版本管理器`、Responding=true，关闭主窗口后进程干净退出。
+- I1 实机 pnpm 验证（pnpm 11.17.0，本地包 + 同一组参数）：`node_modules/.modules.yaml` 为 `nodeLinker: hoisted`；真实 dsh 版本新装与启动回归待用户验收。
+- I2 失败样本验证：用发布二进制 CLI 安装不存在的 9.9.9（指向不可达 registry）→ 退出码 1，`versions/` 为空（无半成品、staging 已清理），`logs/install-9.9.9-*.log` 记录 staging 路径、pnpm 原始错误、各阶段耗时与退出码，错误提示末尾带日志路径。
+- 待用户实机验收：两版本并行分流、SenseVoice 移走后启动不再读该文件、8 实例会话数与磁盘核对、复用官方 home 全流程手工冒烟（未自动改写用户 `~/.dsh`，未打 tag、未推送）。
 
 ## Linux
 
-v0.4.1 仍明确不打包、不发布 Linux 产物（AppImage/deb）。Linux 仅保留 CI 编译与单测；安全模式的自动进入与修复动作未在 Linux 真桌面验收，待未来恢复 Linux 发布时再补（GAP-020）。
+- Linux 仍只跑 CI 编译 / 单测，不构建产物、不发布。

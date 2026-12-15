@@ -24,11 +24,18 @@ const DESKTOP_ONLY_PREFIX: &str = "@deepseek-ai/dsh-experimental-";
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct PluginImportEntry {
     pub name: String,
+    /// 源 profile 期望的依赖版本；源里只出现在 bundles 时为空。
     pub spec: String,
     /// dependency / bundle / both
     pub kind: String,
     pub desktop_only: bool,
     pub local_link: bool,
+    /// 仅「变更」项有值：当前 web profile 里的依赖版本（若有）。
+    #[serde(default)]
+    pub current_spec: Option<String>,
+    /// 仅「变更」项有值：变更原因（依赖版本不同 / 缺少 bundle 等）。
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -37,18 +44,35 @@ pub struct PluginImportPreview {
     pub target_home: String,
     pub target_profile: String,
     pub source_profiles: Vec<String>,
+    /// 新增：源有、web 没有。
     pub add: Vec<PluginImportEntry>,
+    /// 变更：web 已有同名项，但依赖版本不同或尚未加入 profile bundles。
+    pub change: Vec<PluginImportEntry>,
+    /// 已一致：依赖版本相同且已在 bundles 中。
     pub already_present: Vec<String>,
     pub skipped_desktop_only: Vec<String>,
     pub local_links: Vec<String>,
+    /// 导入后按生效的 node_modules 仍无法解析的依赖（需重装）。
+    pub needs_reinstall: Vec<String>,
     pub node_modules_action: String,
     pub node_modules_from: Option<String>,
+    /// 是否有实际改动（新增/变更或需创建 node_modules 链接）。
+    pub will_change: bool,
     pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct PluginImportResult {
+    /// 本次实际写入的插件名（新增 + 变更），兼容旧字段。
     pub applied: Vec<String>,
+    pub added: Vec<String>,
+    /// 本次更新的已有插件（版本或 bundles 变化）。
+    pub changed_plugins: Vec<String>,
+    pub already_consistent: Vec<String>,
+    pub skipped_desktop_only: Vec<String>,
+    pub needs_reinstall: Vec<String>,
+    /// 是否实际写入。false = 幂等无变化：未重写 package.json、未重建链接、未产生新备份。
+    pub changed: bool,
     pub backup: String,
     pub node_modules: String,
     pub warnings: Vec<String>,
@@ -138,7 +162,25 @@ fn ensure_containers(target: &mut Value) {
         json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"]);
 }
 
+/// 最终目标依赖里，在生效的 node_modules 下无法解析成实际目录的包名（需重装）。
+fn unresolvable_deps(target: &Value, nm: Option<&Path>) -> Vec<String> {
+    let deps = deps_of(target);
+    let mut out: Vec<String> = deps
+        .keys()
+        .filter(|name| match nm {
+            Some(dir) => !dir.join(name).exists(),
+            None => true,
+        })
+        .cloned()
+        .collect();
+    out.sort();
+    out
+}
+
 /// 纯计划：给定源 home / 目标 home，算出要合并的清单与预览。
+///
+/// 分类口径（P3 / H4 共用）：新增 / 变更 / 已一致 / 桌面独有（跳过）。
+/// `will_change=false` 表示重复导入无变化：调用方不应写 package.json、不重建链接。
 fn build_plan_for(
     source_home: &Path,
     target_home: &Path,
@@ -151,14 +193,12 @@ fn build_plan_for(
         read_profile(target_home, TARGET_PROFILE).unwrap_or_else(default_profile_value);
     ensure_containers(&mut target);
 
-    let mut add: Vec<PluginImportEntry> = Vec::new();
-    let mut already: Vec<String> = Vec::new();
-    let mut skipped_desktop: Vec<String> = Vec::new();
-    let mut local_links: Vec<String> = Vec::new();
     let target_deps = deps_of(&target);
     let mut target_bundles = bundles_of(&target);
-    let mut planned: BTreeMap<String, PluginImportEntry> = BTreeMap::new();
+    let mut skipped_desktop: Vec<String> = Vec::new();
 
+    // 1) 汇总源 profile 的插件清单：desktop 优先，web 补充（同名以先出现者为准）。
+    let mut desired: BTreeMap<String, PluginImportEntry> = BTreeMap::new();
     for profile in SOURCE_PROFILES {
         let Some(src) = read_profile(source_home, profile) else {
             warnings.push(format!("源 profile 不存在，已跳过：{profile}"));
@@ -175,13 +215,7 @@ fn build_plan_for(
                 }
                 continue;
             }
-            if target_deps.contains_key(&name) || target_bundles.contains(&name) {
-                if !already.contains(&name) {
-                    already.push(name.clone());
-                }
-                continue;
-            }
-            if planned.contains_key(&name) {
+            if desired.contains_key(&name) {
                 continue;
             }
             let spec = deps.get(&name).cloned().unwrap_or_default();
@@ -193,41 +227,31 @@ fn build_plan_for(
                 (false, true) => "bundle",
                 _ => "bundle",
             };
-            let local = is_local_link(&name, &spec);
-            if local {
-                local_links.push(name.clone());
-            }
-            planned.insert(
+            desired.insert(
                 name.clone(),
                 PluginImportEntry {
                     name: name.clone(),
                     spec,
                     kind: kind.to_string(),
                     desktop_only: is_desktop_only(&name),
-                    local_link: local,
+                    local_link: is_local_link(
+                        &name,
+                        deps.get(&name).map(String::as_str).unwrap_or(""),
+                    ),
+                    current_spec: None,
+                    reason: None,
                 },
             );
         }
     }
 
+    // 2) dsh-multiver-bridge：只在目标缺失且可解析时补入（沿用 v0.4.1 行为）。
     let target_nm = profile_dir(target_home, TARGET_PROFILE).join("node_modules");
     let source_nm = profile_dir(source_home, "desktop").join("node_modules");
-    let (action, from) = if target_nm.exists() {
-        ("exists".to_string(), None)
-    } else if source_nm.exists() {
-        (
-            "junction".to_string(),
-            Some(source_nm.display().to_string()),
-        )
-    } else {
-        warnings.push("目标 web/node_modules 与源 desktop/node_modules 都不存在：清单已合并，但需在插件面板安装后才能激活".to_string());
-        ("install-needed".to_string(), None)
-    };
-
     if include_bridge
         && !target_deps.contains_key(BRIDGE_PKG)
         && !target_bundles.iter().any(|b| b == BRIDGE_PKG)
-        && !planned.contains_key(BRIDGE_PKG)
+        && !desired.contains_key(BRIDGE_PKG)
     {
         // junction 只指向 desktop 的 node_modules；bridge 不在那里就解析不到。
         // 写进 bundles 只会让 dsh 每次启动报 "cannot resolve profile bundle"。
@@ -237,7 +261,7 @@ fn build_plan_for(
             source_nm.join(BRIDGE_PKG).exists()
         };
         if resolvable {
-            planned.insert(
+            desired.insert(
                 BRIDGE_PKG.to_string(),
                 PluginImportEntry {
                     name: BRIDGE_PKG.to_string(),
@@ -245,6 +269,8 @@ fn build_plan_for(
                     kind: "both".to_string(),
                     desktop_only: false,
                     local_link: false,
+                    current_spec: None,
+                    reason: None,
                 },
             );
         } else {
@@ -255,38 +281,118 @@ fn build_plan_for(
         }
     }
 
-    for entry in planned.values() {
+    // 3) 按目标现状分类：新增 / 变更 / 已一致。
+    let mut add: Vec<PluginImportEntry> = Vec::new();
+    let mut change: Vec<PluginImportEntry> = Vec::new();
+    let mut already: Vec<String> = Vec::new();
+    let mut local_links: Vec<String> = Vec::new();
+    for (name, mut entry) in desired {
+        if entry.local_link && !local_links.contains(&name) {
+            local_links.push(name.clone());
+        }
+        let current_spec = target_deps.get(&name).cloned();
+        let in_bundle = target_bundles.iter().any(|b| b == &name);
+        let has_any = current_spec.is_some() || in_bundle;
+        if !has_any {
+            add.push(entry);
+            continue;
+        }
+        let mut reasons: Vec<&str> = Vec::new();
+        // 源只出现在 bundles（无依赖版本）时，不要求目标必须有 dependency。
+        let spec_diff =
+            !entry.spec.is_empty() && current_spec.as_deref() != Some(entry.spec.as_str());
+        if spec_diff {
+            reasons.push("依赖版本不同");
+        }
+        if !in_bundle {
+            reasons.push("未加入 profile bundles");
+        }
+        if reasons.is_empty() {
+            already.push(name);
+        } else {
+            entry.current_spec = current_spec;
+            entry.reason = Some(reasons.join("；"));
+            change.push(entry);
+        }
+    }
+
+    // 4) 把新增/变更应用到目标清单（只改涉及的依赖与 bundles，其他内容不动）。
+    for entry in add.iter().chain(change.iter()) {
         if !entry.spec.is_empty() {
             target["dependencies"][&entry.name] = Value::String(entry.spec.clone());
         }
         if !target_bundles.contains(&entry.name) {
             target_bundles.push(entry.name.clone());
         }
-        add.push(entry.clone());
     }
     target["dsh"]["profile"]["bundles"] =
         Value::Array(target_bundles.iter().cloned().map(Value::String).collect());
+
+    // 5) node_modules 动作：已存在则保持不变，否则链接到 desktop。
+    let (action, from) = if target_nm.exists() {
+        ("exists".to_string(), None)
+    } else if source_nm.exists() {
+        (
+            "junction".to_string(),
+            Some(source_nm.display().to_string()),
+        )
+    } else {
+        warnings.push(
+            "目标 web/node_modules 与源 desktop/node_modules 都不存在：清单已合并，但需在插件面板安装后才能激活"
+                .to_string(),
+        );
+        ("install-needed".to_string(), None)
+    };
+
+    // 6) 导入后校验：按生效的 node_modules（目标已有，或将要链接到的源）检查可解析性。
+    let check_nm = if target_nm.exists() {
+        Some(target_nm.clone())
+    } else if action == "junction" {
+        Some(source_nm.clone())
+    } else {
+        None
+    };
+    let needs_reinstall = unresolvable_deps(&target, check_nm.as_deref());
 
     warnings.push(
         "导入的插件来自桌面版 DSH，可能与当前使用的 dsh 版本不兼容；不激活时可回滚或使用「允许此版本」"
             .to_string(),
     );
+    let will_change = !add.is_empty() || !change.is_empty() || action == "junction";
     let preview = PluginImportPreview {
         source_home: source_home.display().to_string(),
         target_home: target_home.display().to_string(),
         target_profile: TARGET_PROFILE.to_string(),
         source_profiles: SOURCE_PROFILES.iter().map(|s| s.to_string()).collect(),
         add,
+        change,
         already_present: already,
         skipped_desktop_only: skipped_desktop,
         local_links,
+        needs_reinstall,
         node_modules_action: action,
         node_modules_from: from,
+        will_change,
         warnings,
     };
     PlanOutcome { target, preview }
 }
 
+/// H2 用：desktop/web 源 profile 中尚未同步到目标 web 的插件名（新增 + 变更），
+/// 与插件导入预览使用同一套分类口径（不含 bridge，不写盘）。
+pub fn pending_import_names(source_home: &Path, target_home: &Path) -> Vec<String> {
+    let out = build_plan_for(source_home, target_home, false, false, None);
+    let mut names: Vec<String> = out
+        .preview
+        .add
+        .iter()
+        .chain(out.preview.change.iter())
+        .map(|e| e.name.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
 fn bridge_spec(manager_dir: &Path) -> Option<String> {
     let home = Dirs::new(Config::load(manager_dir).resolve_root(manager_dir)).home;
     let profile = read_profile(&home, TARGET_PROFILE)?;
@@ -348,17 +454,49 @@ pub fn apply(
 
 fn apply_outcome(target_home: &Path, out: PlanOutcome) -> Result<PluginImportResult, String> {
     let target_dir = profile_dir(target_home, TARGET_PROFILE);
-    std::fs::create_dir_all(&target_dir).map_err(|e| format!("创建 web profile 失败：{e}"))?;
     let target_pkg = target_dir.join("package.json");
+    let added: Vec<String> = out.preview.add.iter().map(|e| e.name.clone()).collect();
+    let changed_names: Vec<String> = out.preview.change.iter().map(|e| e.name.clone()).collect();
+    let already_consistent = out.preview.already_present.clone();
+    let skipped_desktop_only = out.preview.skipped_desktop_only.clone();
+    let manifest_changed = !added.is_empty() || !changed_names.is_empty();
+    let need_junction = out.preview.node_modules_action == "junction";
+    let mut warnings = out.preview.warnings.clone();
 
-    // 1) 备份原 package.json（先备份，后续失败可恢复）
-    let ts = crate::logging::stamp_compact(crate::logging::now_secs());
+    // 幂等：清单无变化且不需要建链接 → 不写 package.json、不重建链接、不产生新备份。
+    if !manifest_changed && !need_junction {
+        return Ok(PluginImportResult {
+            applied: Vec::new(),
+            added,
+            changed_plugins: changed_names,
+            already_consistent,
+            skipped_desktop_only,
+            needs_reinstall: out.preview.needs_reinstall.clone(),
+            changed: false,
+            backup: String::new(),
+            node_modules: "保持不变".to_string(),
+            warnings,
+        });
+    }
+
+    std::fs::create_dir_all(&target_dir).map_err(|e| format!("创建 web profile 失败：{e}"))?;
+
+    // 1) 备份原 package.json（先备份，后续失败可恢复）。时间戳带毫秒，避免同秒覆盖历史备份。
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let ts = format!(
+        "{}-{:03}",
+        crate::logging::stamp_compact(now.as_secs()),
+        now.subsec_millis()
+    );
     let backup_dir = target_home
         .join("backup")
         .join(format!("plugin-import-{ts}"));
     std::fs::create_dir_all(&backup_dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
     let backup_pkg = backup_dir.join("web-package.json");
-    if target_pkg.exists() {
+    let package_existed = target_pkg.exists();
+    if package_existed {
         std::fs::copy(&target_pkg, &backup_pkg)
             .map_err(|e| format!("备份 web/package.json 失败：{e}"))?;
     }
@@ -366,11 +504,13 @@ fn apply_outcome(target_home: &Path, out: PlanOutcome) -> Result<PluginImportRes
     // 2) node_modules junction（失败则还原备份并报错）
     let mut nm_msg = "保持不变".to_string();
     let mut junction_created = false;
-    if out.preview.node_modules_action == "junction" {
+    if need_junction {
         if let Some(from) = out.preview.node_modules_from.as_deref() {
             let link = target_dir.join("node_modules");
             if let Err(e) = create_junction(&link, Path::new(from)) {
-                restore_backup(&target_pkg, &backup_pkg);
+                if package_existed {
+                    restore_backup(&target_pkg, &backup_pkg);
+                }
                 return Err(format!("{e}（package.json 未改动）"));
             }
             junction_created = true;
@@ -381,6 +521,7 @@ fn apply_outcome(target_home: &Path, out: PlanOutcome) -> Result<PluginImportRes
     // 3) 写回滚状态
     let state = json!({
         "backup": backup_pkg.display().to_string(),
+        "package_existed": package_existed,
         "target": target_pkg.display().to_string(),
         "junction_created": junction_created,
         "junction": target_dir.join("node_modules").display().to_string(),
@@ -395,18 +536,60 @@ fn apply_outcome(target_home: &Path, out: PlanOutcome) -> Result<PluginImportRes
         serde_json::to_string_pretty(&state).unwrap_or_default(),
     );
 
-    // 4) 写 package.json
-    let text = serde_json::to_string_pretty(&out.target).map_err(|e| e.to_string())?;
-    std::fs::write(&target_pkg, text).map_err(|e| format!("写入 web/package.json 失败：{e}"))?;
+    // 4) 只有清单变化才写 package.json
+    if manifest_changed {
+        let text = serde_json::to_string_pretty(&out.target).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::write(&target_pkg, text) {
+            // 写失败：撤销本次新建的链接、还原 package.json、清掉状态，避免留下半套改动。
+            if junction_created {
+                let _ = remove_link(&target_dir.join("node_modules"));
+            }
+            if package_existed {
+                restore_backup(&target_pkg, &backup_pkg);
+            }
+            let _ = std::fs::remove_file(&state_path);
+            return Err(format!("写入 web/package.json 失败：{e}"));
+        }
+    }
 
+    // 5) 导入后校验：以实际生效的 node_modules 为准，列出不可解析的依赖（需重装）。
+    let target_nm = target_dir.join("node_modules");
+    let effective_nm = if target_nm.exists() {
+        Some(target_nm)
+    } else {
+        out.preview
+            .node_modules_from
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+    };
+    let needs_reinstall = unresolvable_deps(&out.target, effective_nm.as_deref());
+    if !needs_reinstall.is_empty() {
+        warnings.push(format!(
+            "以下依赖在 node_modules 中无法解析，需在插件面板重装：{}",
+            needs_reinstall.join(", ")
+        ));
+    }
+
+    let mut applied = added.clone();
+    applied.extend(changed_names.iter().cloned());
     Ok(PluginImportResult {
-        applied: out.preview.add.iter().map(|e| e.name.clone()).collect(),
-        backup: backup_pkg.display().to_string(),
+        applied,
+        added,
+        changed_plugins: changed_names,
+        already_consistent,
+        skipped_desktop_only,
+        needs_reinstall,
+        changed: true,
+        backup: if package_existed {
+            backup_pkg.display().to_string()
+        } else {
+            String::new()
+        },
         node_modules: nm_msg,
-        warnings: out.preview.warnings,
+        warnings,
     })
 }
-
 /// 回滚上一次导入：删 junction（若由本次创建）并恢复 package.json。
 pub fn rollback(manager_dir: &Path) -> Result<String, String> {
     let ctx = resolve_ctx(manager_dir)?;
@@ -446,7 +629,7 @@ fn restore_backup(target: &Path, backup: &Path) {
 }
 
 #[cfg(windows)]
-fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
     if link.exists() {
         return Ok(());
     }
@@ -466,7 +649,7 @@ fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(target, link).map_err(|e| format!("创建符号链接失败：{e}"))
 }
 
@@ -635,5 +818,232 @@ mod tests {
         assert!(!deps_of(&restored).contains_key("dsh-b"));
         assert!(!profile_dir(&tgt, "web").join("node_modules").exists());
         let _ = std::fs::remove_dir_all(src.parent().unwrap());
+    }
+}
+
+#[cfg(test)]
+mod h4_classification_tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "dsh-plugin-h4-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_profile(home: &Path, profile: &str, deps: &[(&str, &str)], bundles: &[&str]) {
+        let dir = profile_dir(home, profile);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = serde_json::Map::new();
+        for (k, v) in deps {
+            d.insert(k.to_string(), Value::String(v.to_string()));
+        }
+        let v = json!({ "name": format!("dsh-profile-{profile}"), "private": true,
+            "dependencies": d,
+            "dsh": { "profile": { "bundles": bundles } } });
+        std::fs::write(
+            dir.join("package.json"),
+            serde_json::to_string_pretty(&v).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = tmp(tag);
+        let src = base.join("official");
+        let tgt = base.join("shared");
+        write_profile(
+            &src,
+            "desktop",
+            &[
+                ("pkg-new", "^1.0.0"),
+                ("pkg-changed", "^2.0.0"),
+                ("pkg-same", "^1.0.0"),
+                ("@deepseek-ai/dsh-experimental-x", "^0.1.0"),
+            ],
+            &[
+                "@deepseek-ai/dsh-base",
+                "pkg-new",
+                "pkg-changed",
+                "pkg-same",
+                "@deepseek-ai/dsh-experimental-x",
+            ],
+        );
+        write_profile(&src, "web", &[], &["@deepseek-ai/dsh-web-app"]);
+        let src_nm = profile_dir(&src, "desktop").join("node_modules");
+        for pkg in ["pkg-new", "pkg-changed", "pkg-same"] {
+            std::fs::create_dir_all(src_nm.join(pkg)).unwrap();
+        }
+        write_profile(
+            &tgt,
+            "web",
+            &[("pkg-changed", "^1.0.0"), ("pkg-same", "^1.0.0")],
+            &[
+                "@deepseek-ai/dsh-base",
+                "@deepseek-ai/dsh-web-app",
+                "pkg-changed",
+                "pkg-same",
+            ],
+        );
+        (base, src, tgt)
+    }
+
+    #[test]
+    fn preview_classifies_add_change_consistent_and_desktop_only() {
+        let (base, src, tgt) = setup("classify");
+        let out = build_plan_for(&src, &tgt, false, false, None);
+        let add: Vec<&str> = out.preview.add.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(add, vec!["pkg-new"], "add={add:?}");
+        let change: Vec<&str> = out.preview.change.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(change, vec!["pkg-changed"], "change={change:?}");
+        let ch = &out.preview.change[0];
+        assert_eq!(ch.current_spec.as_deref(), Some("^1.0.0"));
+        assert_eq!(ch.spec, "^2.0.0");
+        assert!(ch.reason.as_deref().unwrap_or("").contains("依赖版本"));
+        assert!(out
+            .preview
+            .already_present
+            .contains(&"pkg-same".to_string()));
+        assert!(out
+            .preview
+            .skipped_desktop_only
+            .contains(&"@deepseek-ai/dsh-experimental-x".to_string()));
+        assert!(out.preview.will_change);
+        assert!(
+            out.preview.needs_reinstall.is_empty(),
+            "{:?}",
+            out.preview.needs_reinstall
+        );
+        assert_eq!(
+            deps_of(&out.target).get("pkg-new").map(String::as_str),
+            Some("^1.0.0")
+        );
+        assert_eq!(
+            deps_of(&out.target).get("pkg-changed").map(String::as_str),
+            Some("^2.0.0")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn missing_bundle_membership_is_a_change() {
+        let (base, src, tgt) = setup("bundle");
+        // 依赖版本已一致，但 pkg-same 不在 web bundles 中 → 判为变更。
+        write_profile(
+            &tgt,
+            "web",
+            &[
+                ("pkg-new", "^1.0.0"),
+                ("pkg-changed", "^2.0.0"),
+                ("pkg-same", "^1.0.0"),
+            ],
+            &[
+                "@deepseek-ai/dsh-base",
+                "@deepseek-ai/dsh-web-app",
+                "pkg-new",
+                "pkg-changed",
+            ],
+        );
+        let out = build_plan_for(&src, &tgt, false, false, None);
+        assert!(out.preview.add.is_empty());
+        assert_eq!(out.preview.change.len(), 1);
+        assert_eq!(out.preview.change[0].name, "pkg-same");
+        assert!(out.preview.change[0]
+            .reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("bundles"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn second_apply_is_idempotent_and_keeps_files_untouched() {
+        let (base, src, tgt) = setup("idem");
+        let out1 = build_plan_for(&src, &tgt, false, false, None);
+        let res1 = apply_outcome(&tgt, out1).unwrap();
+        assert!(res1.changed);
+        assert_eq!(res1.added, vec!["pkg-new".to_string()]);
+        assert_eq!(res1.changed_plugins, vec!["pkg-changed".to_string()]);
+        let pkg = profile_dir(&tgt, "web").join("package.json");
+        let state = tgt.join("state").join("plugin-import.json");
+        let pkg_bytes_1 = std::fs::read(&pkg).unwrap();
+        let state_bytes_1 = std::fs::read(&state).unwrap();
+        let pkg_mtime_1 = std::fs::metadata(&pkg).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        let out2 = build_plan_for(&src, &tgt, false, false, None);
+        assert!(out2.preview.add.is_empty());
+        assert!(out2.preview.change.is_empty());
+        assert!(!out2.preview.will_change);
+        assert_eq!(out2.preview.node_modules_action, "exists");
+        let res2 = apply_outcome(&tgt, out2).unwrap();
+        assert!(!res2.changed);
+        assert!(res2.backup.is_empty());
+        assert_eq!(
+            std::fs::read(&pkg).unwrap(),
+            pkg_bytes_1,
+            "无变化时不得重写 package.json"
+        );
+        assert_eq!(
+            std::fs::metadata(&pkg).unwrap().modified().unwrap(),
+            pkg_mtime_1
+        );
+        assert_eq!(
+            std::fs::read(&state).unwrap(),
+            state_bytes_1,
+            "无变化时不得覆盖回滚状态"
+        );
+        assert!(profile_dir(&tgt, "web").join("node_modules").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn unresolvable_deps_are_reported_as_needs_reinstall() {
+        let base = tmp("reinstall");
+        let src = base.join("official");
+        let tgt = base.join("shared");
+        write_profile(
+            &src,
+            "desktop",
+            &[("pkg-ok", "^1.0.0"), ("pkg-missing", "^1.0.0")],
+            &["@deepseek-ai/dsh-base", "pkg-ok", "pkg-missing"],
+        );
+        std::fs::create_dir_all(
+            profile_dir(&src, "desktop")
+                .join("node_modules")
+                .join("pkg-ok"),
+        )
+        .unwrap();
+        write_profile(
+            &tgt,
+            "web",
+            &[],
+            &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"],
+        );
+        let out = build_plan_for(&src, &tgt, false, false, None);
+        assert_eq!(out.preview.add.len(), 2);
+        assert_eq!(out.preview.needs_reinstall, vec!["pkg-missing".to_string()]);
+        // 装上缺失包后复检不再报需重装
+        std::fs::create_dir_all(
+            profile_dir(&src, "desktop")
+                .join("node_modules")
+                .join("pkg-missing"),
+        )
+        .unwrap();
+        let out = build_plan_for(&src, &tgt, false, false, None);
+        assert!(
+            out.preview.needs_reinstall.is_empty(),
+            "{:?}",
+            out.preview.needs_reinstall
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

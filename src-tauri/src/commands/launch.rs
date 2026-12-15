@@ -352,6 +352,9 @@ pub(crate) async fn launch_window(
         );
     }
 
+    // H3：记录该版本被启动过（用于「启动过 ≥2 个版本仍未分流」提示）。
+    crate::storages_split::record_version_launch(&dirs.root, &version);
+
     emit_launch_job_progress(&sink, &job_id, "ready");
     finish_launch_job(&sink, &job_id, "launch ready");
 
@@ -589,6 +592,7 @@ pub(crate) async fn open_in_browser(
         );
         return Err(msg);
     }
+    crate::storages_split::record_version_launch(&dirs.root, &version);
     // 控制台窗口模式：URL/token 由 dsh 自己打印在终端里，管理器不再捕获。
     Ok(OpenInBrowserResult {
         url: None,
@@ -700,6 +704,7 @@ pub(crate) async fn restart_version_impl(
         .navigate(url.parse().map_err(|e| format!("URL 解析失败: {}", e))?)
         .map_err(|e| format!("窗口导航失败: {}", e))?;
 
+    crate::storages_split::record_version_launch(&dirs.root, version);
     Ok(())
 }
 
@@ -851,23 +856,5 @@ pub(crate) fn list_running_targets(ctx: tauri::State<'_, crate::AppCtx>) -> Vec<
         })
         .collect();
     out.sort_by(|a, b| (&a.version, &a.instance, &a.kind).cmp(&(&b.version, &b.instance, &b.kind)));
-    out
-}
-
-/// 列出当前有内嵌窗口在运行的版本号。
-///
-/// 只返回共享窗口的版本号；实例窗口用 list_running_targets。
-/// console 启动与终端 dsh 没有进程内记录，不在本命令范围。
-#[tauri::command]
-#[specta::specta]
-pub(crate) fn list_running_versions(ctx: tauri::State<'_, crate::AppCtx>) -> Vec<String> {
-    let mut out: Vec<String> = lock_procs(&ctx.procs)
-        .keys()
-        .filter_map(|k| match k {
-            ProcKey::Shared(v) => Some(v.to_string()),
-            ProcKey::Instance(_) => None,
-        })
-        .collect();
-    out.sort();
     out
 }

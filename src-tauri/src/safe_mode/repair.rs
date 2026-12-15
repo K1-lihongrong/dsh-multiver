@@ -369,4 +369,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(manager_wv.parent().unwrap());
     }
+    /// P2：便携场景 root == exe 所在目录：安全模式初始化/重置不得碰 exe，
+    /// trash 与重建目录都在同一数据根内完成。
+    #[test]
+    fn portable_root_equals_exe_dir_keeps_exe_and_uses_root_trash() {
+        let root = tmp("portable");
+        let manager = root.clone();
+        std::fs::write(root.join("dsh-multiver.exe"), b"exe-bytes").unwrap();
+        std::fs::create_dir_all(root.join("versions").join("v1")).unwrap();
+        std::fs::create_dir_all(root.join("webview").join("v1").join("_shared")).unwrap();
+        std::fs::write(root.join(Config::FILE_NAME), b"{}").unwrap();
+
+        write_intent(&root, "init_workspace").unwrap();
+        let msg = apply_pending(&manager).unwrap();
+        assert!(msg.contains("初始化工作环境"), "{msg}");
+        assert!(root.join("dsh-multiver.exe").exists(), "exe 不得被移走");
+        assert_eq!(
+            std::fs::read(root.join("dsh-multiver.exe")).unwrap(),
+            b"exe-bytes"
+        );
+        assert!(root.join("versions").exists(), "应重建 versions");
+        assert!(!root.join("versions").join("v1").exists());
+        let trash = root.join("trash");
+        assert!(trash.is_dir(), "回收目录应在 root/trash 内");
+        let entries: Vec<_> = std::fs::read_dir(&trash)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(entries.len(), 1, "应有一个 safe-reset 目录");
+        let safe_reset = entries[0].path();
+        assert!(safe_reset.join("versions").join("v1").exists());
+        assert!(safe_reset
+            .join("webview")
+            .join("v1")
+            .join("_shared")
+            .exists());
+        assert!(!safe_reset.join("dsh-multiver.exe").exists());
+
+        // reset_webview 同样只动 webview，不碰 exe
+        std::fs::create_dir_all(root.join("webview").join("v2").join("_shared")).unwrap();
+        write_intent(&root, "reset_webview").unwrap();
+        apply_pending(&manager).unwrap();
+        assert!(root.join("dsh-multiver.exe").exists());
+        assert!(!root.join("webview").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

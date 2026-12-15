@@ -6,11 +6,9 @@ use super::*;
 #[specta::specta]
 pub(crate) fn list_installed(ctx: tauri::State<'_, crate::AppCtx>) -> Vec<versions::VersionInfo> {
     let (cfg, dirs) = ctx.config_dirs();
-    versions::list(
-        &dirs.versions,
-        cfg.default_version.as_deref(),
-        &cfg.isolated_versions,
-    )
+    // D23：隔离版本从实例表推导，不读只写镜像字段。
+    let isolated = cfg.isolated_version_names();
+    versions::list(&dirs.versions, cfg.default_version.as_deref(), &isolated)
 }
 
 #[tauri::command]

@@ -14,3 +14,6 @@ export const setSelectedTarget = (version, instance) =>
   call(commands.set_selected_target(version, instance));
 export const scanInstanceSize = (id) => call(commands.scan_instance_size(id));
 export const openInstanceDir = (id) => call(commands.open_instance_dir(id));
+// H6：按需扫描各 home 的会话数与占用归因（只读目录元数据，带缓存）
+export const scanHomeObservability = (force = false) =>
+  call(commands.scan_home_observability(force));

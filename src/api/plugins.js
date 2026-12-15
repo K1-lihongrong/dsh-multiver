@@ -23,6 +23,17 @@ export const dsClassifyPluginFailure = (output) =>
   call(commands.ds_classify_plugin_failure(output));
 export const dsSharedHomeHealth = (version) =>
   call(commands.ds_shared_home_health(version));
+// v0.4.2 H2 / I3：健康检查动作（破坏性动作由 UI 二次确认）
+export const dsHealthRebuildWebNodeModules = (version) =>
+  call(commands.ds_health_rebuild_web_node_modules(version));
+export const dsHealthRecycleWebview = (target) =>
+  call(commands.ds_health_recycle_webview(target));
+export const dsHealthRecycleIdleHome = () => call(commands.ds_health_recycle_idle_home());
+export const dsHealthEmptyTrash = () => call(commands.ds_health_empty_trash());
+export const dsHealthMoveSensevoiceModel = (version) =>
+  call(commands.ds_health_move_sensevoice_model(version));
+export const dsHealthRestoreSensevoiceModel = () =>
+  call(commands.ds_health_restore_sensevoice_model());
 export const dsCheckUpdates = (version, profile) =>
   call(commands.ds_check_updates(version, profile));
 export const dsPluginUpdateBatch = (version, profile, targets) =>

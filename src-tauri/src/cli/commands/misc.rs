@@ -450,6 +450,7 @@ pub fn cmd_run(version: &str, instance: Option<&str>, json: bool) -> i32 {
         port,
     );
     if ok {
+        crate::storages_split::record_version_launch(&ctx.dirs.root, version);
         if json {
             println!(
                 "{}",

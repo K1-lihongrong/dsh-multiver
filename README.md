@@ -68,6 +68,9 @@
   操作（`install` / `uninstall` / `set-default` / `isolate` / `clean`）、
   运维（`doctor` / `maintenance` / `export` / `import` / `run` / `set-root`）与实例（`instance`）等 24 个命令，
   支持 `--json`（机读）、`--dry-run`（预览）；不启动界面即可完成全部操作，方便脚本化
+- 🧭 **storages 分流向导（v0.4.2+）**：复用官方 `~/.dsh` 时按版本分流 storages——diff 预览 → 自动备份 → 原子写入 → 一键回滚；多版本共用但未分流时给出一次性非阻塞提示
+- 🩺 **可操作健康检查（v0.4.2+）**：体检从只读升级为「原因 / 风险 / 建议 / 动作」，支持重建 web 链接、增量插件导入、回收旧布局缓存与闲置 home、不兼容 bundle 指引、SenseVoice 大模型可逆移入 backup
+- ⚡ **安装链路修复（v0.4.2+）**：显式 `node-linker=hoisted`、安装日志与阶段耗时落盘、staging 原子落盘（不再误判半成品）；进度区显示阶段已用时、慢源镜像提示与写入期高 IO 提醒，完成页可选预热启动
 - 🛟 **安全模式（v0.4.1+）**：主界面起不来时用 `dsh-multiver.exe --safe-mode` 打开独立救援窗口，可诊断、导出脱敏诊断包、重置配置 / WebView2 缓存、初始化工作环境；破坏性动作先移入 `trash/`，不会自动删数据、改 ACL 或删 exe。详见[使用手册 · 安全模式](docs/使用手册.md#s101)。
 
 ## 截图

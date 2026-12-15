@@ -115,13 +115,6 @@ export const commands = {
 	is_version_open: (version: string) => __TAURI_INVOKE<boolean>("is_version_open", { version }),
 	/**  是否有该实例的内嵌窗口在运行。 */
 	is_instance_open: (instance: string) => __TAURI_INVOKE<boolean>("is_instance_open", { instance }),
-	/**
-	 *  列出当前有内嵌窗口在运行的版本号。
-	 * 
-	 *  只返回共享窗口的版本号；实例窗口用 list_running_targets。
-	 *  console 启动与终端 dsh 没有进程内记录，不在本命令范围。
-	 */
-	list_running_versions: () => __TAURI_INVOKE<string[]>("list_running_versions"),
 	list_running_targets: () => __TAURI_INVOKE<RunningTarget_Serialize[]>("list_running_targets"),
 	list_instances: () => __TAURI_INVOKE<InstancesView_Serialize>("list_instances"),
 	instance_create: (name: string, attach: string[]) => typedError<string, string>(__TAURI_INVOKE("instance_create", { name, attach })),
@@ -185,6 +178,27 @@ export const commands = {
 	ds_check_updates: (version: string, profile: string) => typedError<DsUpdate[], string>(__TAURI_INVOKE("ds_check_updates", { version, profile })),
 	/**  共享 home 只读体检：扫描 profiles/node_modules 的 junction，报告旧版本/悬空/重复来源。 */
 	ds_shared_home_health: (version: string) => typedError<SharedHomeHealth_Serialize, string>(__TAURI_INVOKE("ds_shared_home_health", { version })),
+	storages_split_preview: () => typedError<StoragesSplitPreview_Serialize, string>(__TAURI_INVOKE("storages_split_preview")),
+	storages_split_apply: () => typedError<string, string>(__TAURI_INVOKE("storages_split_apply")),
+	storages_split_rollback: () => typedError<string, string>(__TAURI_INVOKE("storages_split_rollback")),
+	/**  H3：是否显示「复用官方 home 但未分流」提示条。只读，不写文件。 */
+	official_home_guard: () => __TAURI_INVOKE<OfficialHomeGuard>("official_home_guard"),
+	/**  H3：用户点击「不再提示」后持久化忽略状态。 */
+	dismiss_official_home_guard: () => typedError<string, string>(__TAURI_INVOKE("dismiss_official_home_guard")),
+	/**  重建 profiles/web/node_modules：旧目录/悬空链接先移入 trash，再链接到 desktop。 */
+	ds_health_rebuild_web_node_modules: (version: string) => typedError<string, string>(__TAURI_INVOKE("ds_health_rebuild_web_node_modules", { version })),
+	/**  回收旧布局 EBWebView 或孤立 webview 目录：移入 trash/。 */
+	ds_health_recycle_webview: (target: string) => typedError<string, string>(__TAURI_INVOKE("ds_health_recycle_webview", { target })),
+	/**  复用官方 home 时，将闲置的共享 home 移入 trash/（二次确认后由前端调用）。 */
+	ds_health_recycle_idle_home: () => typedError<string, string>(__TAURI_INVOKE("ds_health_recycle_idle_home")),
+	/**  清空回收站（不可恢复；前端二次确认）。 */
+	ds_health_empty_trash: () => typedError<string, string>(__TAURI_INVOKE("ds_health_empty_trash")),
+	/**  I3：把 SenseVoice 大模型移入 <root>/backup/（可恢复，不删除）。 */
+	ds_health_move_sensevoice_model: (version: string) => typedError<string, string>(__TAURI_INVOKE("ds_health_move_sensevoice_model", { version })),
+	/**  I3：从 backup 恢复 SenseVoice 模型到原路径。 */
+	ds_health_restore_sensevoice_model: () => typedError<string, string>(__TAURI_INVOKE("ds_health_restore_sensevoice_model")),
+	/**  H6：按需扫描各 home 的会话数 / 最近会话时间 / 占用归因（只读目录元数据，带 60s 缓存）。 */
+	scan_home_observability: (force: boolean | null) => typedError<HomeObservability_Serialize, string>(__TAURI_INVOKE("scan_home_observability", { force })),
 	/**  把 pnpm/dsh 原始失败输出分类；`raw` 原样保留。 */
 	ds_classify_plugin_failure: (output: string) => __TAURI_INVOKE<PluginFailure_Serialize>("ds_classify_plugin_failure", { output }),
 	/**  最近 Job 快照，供前端/诊断使用。 */
@@ -476,6 +490,12 @@ export type Diagnostics_Serialize = {
 	recent_errors: string,
 };
 
+export type DiffLine = {
+	/**  same / add / remove */
+	kind: string,
+	text: string,
+};
+
 /**  插件操作结果（安装对话框「完成」页用：name 为新装/变更的依赖名；卸载为 None）。 */
 export type DsActionResult = DsActionResult_Serialize | DsActionResult_Deserialize;
 
@@ -685,11 +705,118 @@ export type HealthIssue_Serialize = {
 	detail: string,
 };
 
+/**  H2 健康检查清单项。 */
+export type HealthItem = HealthItem_Serialize | HealthItem_Deserialize;
+
+/**  H2 健康检查清单项。 */
+export type HealthItem_Deserialize = {
+	/**  稳定标识（用于前端 key 与测试断言）。 */
+	id: string,
+	/**  storages_split / node_modules / plugin_sync / cleanup / local_packages / incompatible / disk_io */
+	category: string,
+	/**  error / warning / info */
+	severity: string,
+	title: string,
+	/**  原因：检测到了什么。 */
+	reason: string,
+	/**  风险：不处理会怎样。 */
+	risk: string,
+	/**  建议：如何修复（含不自动处理的说明）。 */
+	suggestion: string,
+	/**
+	 *  动作 id：open_storages_split / rebuild_node_modules / open_plugin_import / recycle_webview /
+	 *  recycle_idle_home / empty_trash / move_sensevoice_model / restore_sensevoice_model / open_plugin_panel；
+	 *  空字符串表示只展示指引。
+	 */
+	action: string,
+	action_label: string,
+	/**  破坏性动作：前端必须先二次确认。 */
+	secondary: boolean,
+	/**  动作目标（如 webview 相对路径）。 */
+	target?: string | null,
+};
+
+/**  H2 健康检查清单项。 */
+export type HealthItem_Serialize = {
+	/**  稳定标识（用于前端 key 与测试断言）。 */
+	id: string,
+	/**  storages_split / node_modules / plugin_sync / cleanup / local_packages / incompatible / disk_io */
+	category: string,
+	/**  error / warning / info */
+	severity: string,
+	title: string,
+	/**  原因：检测到了什么。 */
+	reason: string,
+	/**  风险：不处理会怎样。 */
+	risk: string,
+	/**  建议：如何修复（含不自动处理的说明）。 */
+	suggestion: string,
+	/**
+	 *  动作 id：open_storages_split / rebuild_node_modules / open_plugin_import / recycle_webview /
+	 *  recycle_idle_home / empty_trash / move_sensevoice_model / restore_sensevoice_model / open_plugin_panel；
+	 *  空字符串表示只展示指引。
+	 */
+	action: string,
+	action_label: string,
+	/**  破坏性动作：前端必须先二次确认。 */
+	secondary: boolean,
+	/**  动作目标（如 webview 相对路径）。 */
+	target: string | null,
+};
+
 export type HealthSummary = {
 	scanned: number,
 	stale: number,
 	dangling: number,
 	duplicate: number,
+};
+
+export type HomeObservability = HomeObservability_Serialize | HomeObservability_Deserialize;
+
+export type HomeObservability_Deserialize = {
+	homes: HomeUsage_Deserialize[],
+	usage: UsageAttribution,
+	scanned_at: number,
+	/**  命中缓存时为 true（不重新扫描磁盘）。 */
+	cached: boolean,
+};
+
+export type HomeObservability_Serialize = {
+	homes: HomeUsage_Serialize[],
+	usage: UsageAttribution,
+	scanned_at: number,
+	/**  命中缓存时为 true（不重新扫描磁盘）。 */
+	cached: boolean,
+};
+
+export type HomeUsage = HomeUsage_Serialize | HomeUsage_Deserialize;
+
+export type HomeUsage_Deserialize = {
+	/**  shared / official / instance */
+	kind: string,
+	id: string,
+	name: string,
+	path: string,
+	present: boolean,
+	/**  sessions/ 下的会话数（只数目录项，不读内容）。 */
+	sessions: number,
+	/**  最近会话时间（unix 秒，取会话目录/文件元数据的修改时间）。 */
+	latest_session_at?: number | null,
+	size_bytes: number,
+};
+
+export type HomeUsage_Serialize = {
+	/**  shared / official / instance */
+	kind: string,
+	id: string,
+	name: string,
+	path: string,
+	present: boolean,
+	/**  sessions/ 下的会话数（只数目录项，不读内容）。 */
+	sessions: number,
+	/**  最近会话时间（unix 秒，取会话目录/文件元数据的修改时间）。 */
+	latest_session_at: number | null,
+	size_bytes: number,
 };
 
 /**  导入预览：读备份文件，返回"将改动的字段"（不应用）。 */
@@ -813,6 +940,13 @@ export type MaintenanceConfig_Serialize = {
 	last_cleanup_count: number,
 };
 
+export type OfficialHomeGuard = {
+	show: boolean,
+	patch_path: string,
+	started_versions: string[],
+	reason: string,
+};
+
 /**
  *  用新控制台窗口启动某版本的 dsh web，并让 dsh 自动打开系统默认浏览器。
  *  home 与「运行」一致：非隔离用共享 home，隔离用独立 home。
@@ -866,13 +1000,34 @@ export type PluginFailure_Serialize = {
 	log_path: string | null,
 };
 
-export type PluginImportEntry = {
+export type PluginImportEntry = PluginImportEntry_Serialize | PluginImportEntry_Deserialize;
+
+export type PluginImportEntry_Deserialize = {
 	name: string,
+	/**  源 profile 期望的依赖版本；源里只出现在 bundles 时为空。 */
 	spec: string,
 	/**  dependency / bundle / both */
 	kind: string,
 	desktop_only: boolean,
 	local_link: boolean,
+	/**  仅「变更」项有值：当前 web profile 里的依赖版本（若有）。 */
+	current_spec?: string | null,
+	/**  仅「变更」项有值：变更原因（依赖版本不同 / 缺少 bundle 等）。 */
+	reason?: string | null,
+};
+
+export type PluginImportEntry_Serialize = {
+	name: string,
+	/**  源 profile 期望的依赖版本；源里只出现在 bundles 时为空。 */
+	spec: string,
+	/**  dependency / bundle / both */
+	kind: string,
+	desktop_only: boolean,
+	local_link: boolean,
+	/**  仅「变更」项有值：当前 web profile 里的依赖版本（若有）。 */
+	current_spec: string | null,
+	/**  仅「变更」项有值：变更原因（依赖版本不同 / 缺少 bundle 等）。 */
+	reason: string | null,
 };
 
 export type PluginImportPreview = PluginImportPreview_Serialize | PluginImportPreview_Deserialize;
@@ -882,12 +1037,20 @@ export type PluginImportPreview_Deserialize = {
 	target_home: string,
 	target_profile: string,
 	source_profiles: string[],
-	add: PluginImportEntry[],
+	/**  新增：源有、web 没有。 */
+	add: PluginImportEntry_Deserialize[],
+	/**  变更：web 已有同名项，但依赖版本不同或尚未加入 profile bundles。 */
+	change: PluginImportEntry_Deserialize[],
+	/**  已一致：依赖版本相同且已在 bundles 中。 */
 	already_present: string[],
 	skipped_desktop_only: string[],
 	local_links: string[],
+	/**  导入后按生效的 node_modules 仍无法解析的依赖（需重装）。 */
+	needs_reinstall: string[],
 	node_modules_action: string,
 	node_modules_from?: string | null,
+	/**  是否有实际改动（新增/变更或需创建 node_modules 链接）。 */
+	will_change: boolean,
 	warnings: string[],
 };
 
@@ -896,17 +1059,34 @@ export type PluginImportPreview_Serialize = {
 	target_home: string,
 	target_profile: string,
 	source_profiles: string[],
-	add: PluginImportEntry[],
+	/**  新增：源有、web 没有。 */
+	add: PluginImportEntry_Serialize[],
+	/**  变更：web 已有同名项，但依赖版本不同或尚未加入 profile bundles。 */
+	change: PluginImportEntry_Serialize[],
+	/**  已一致：依赖版本相同且已在 bundles 中。 */
 	already_present: string[],
 	skipped_desktop_only: string[],
 	local_links: string[],
+	/**  导入后按生效的 node_modules 仍无法解析的依赖（需重装）。 */
+	needs_reinstall: string[],
 	node_modules_action: string,
 	node_modules_from: string | null,
+	/**  是否有实际改动（新增/变更或需创建 node_modules 链接）。 */
+	will_change: boolean,
 	warnings: string[],
 };
 
 export type PluginImportResult = {
+	/**  本次实际写入的插件名（新增 + 变更），兼容旧字段。 */
 	applied: string[],
+	added: string[],
+	/**  本次更新的已有插件（版本或 bundles 变化）。 */
+	changed_plugins: string[],
+	already_consistent: string[],
+	skipped_desktop_only: string[],
+	needs_reinstall: string[],
+	/**  是否实际写入。false = 幂等无变化：未重写 package.json、未重建链接、未产生新备份。 */
+	changed: boolean,
 	backup: string,
 	node_modules: string,
 	warnings: string[],
@@ -998,14 +1178,62 @@ export type SharedHomeHealth_Deserialize = {
 	home: string,
 	current_version: string,
 	summary: HealthSummary,
+	/**  旧版只读扫描结果（stale / dangling / duplicate 链接），保留兼容。 */
 	issues: HealthIssue_Deserialize[],
+	/**  v0.4.2 H2：可操作清单（检测项 → 原因 / 风险 / 建议 / 动作）。 */
+	items: HealthItem_Deserialize[],
 };
 
 export type SharedHomeHealth_Serialize = {
 	home: string,
 	current_version: string,
 	summary: HealthSummary,
+	/**  旧版只读扫描结果（stale / dangling / duplicate 链接），保留兼容。 */
 	issues: HealthIssue_Serialize[],
+	/**  v0.4.2 H2：可操作清单（检测项 → 原因 / 风险 / 建议 / 动作）。 */
+	items: HealthItem_Serialize[],
+};
+
+export type StoragesSplitPreview = StoragesSplitPreview_Serialize | StoragesSplitPreview_Deserialize;
+
+export type StoragesSplitPreview_Deserialize = {
+	/**  是否适用（仅「复用官方 DSH_HOME」开启且找到 ~/.dsh 时）。 */
+	applicable: boolean,
+	reason: string,
+	patch_path: string,
+	exists: boolean,
+	before: string,
+	after: string,
+	diff: DiffLine[],
+	/**  目标内容是否与当前文件不同；false 表示重复执行幂等，无需写入。 */
+	changed: boolean,
+	has_marker: boolean,
+	can_rollback: boolean,
+	/**  上次应用时保存的原文件备份（仅在文件原先存在时有值）。 */
+	backup_path?: string | null,
+	warnings: string[],
+	/**  不支持 home 层补丁的已安装版本（如 0.1.x），应改用数据隔离。 */
+	unsupported_versions: string[],
+};
+
+export type StoragesSplitPreview_Serialize = {
+	/**  是否适用（仅「复用官方 DSH_HOME」开启且找到 ~/.dsh 时）。 */
+	applicable: boolean,
+	reason: string,
+	patch_path: string,
+	exists: boolean,
+	before: string,
+	after: string,
+	diff: DiffLine[],
+	/**  目标内容是否与当前文件不同；false 表示重复执行幂等，无需写入。 */
+	changed: boolean,
+	has_marker: boolean,
+	can_rollback: boolean,
+	/**  上次应用时保存的原文件备份（仅在文件原先存在时有值）。 */
+	backup_path: string | null,
+	warnings: string[],
+	/**  不支持 home 层补丁的已安装版本（如 0.1.x），应改用数据隔离。 */
+	unsupported_versions: string[],
 };
 
 /**  更新检查结果（前端据此渲染提示）。 */
@@ -1051,6 +1279,16 @@ export type UpdateInfo_Serialize = {
 	sha256: string | null,
 	/**  检查失败原因（成功时为 None）。GUI 显示「检查更新失败」而不是静默当作「无更新」。 */
 	error: string | null,
+};
+
+export type UsageAttribution = {
+	versions_bytes: number,
+	homes_bytes: number,
+	store_bytes: number,
+	webview_bytes: number,
+	shared_home_bytes: number,
+	trash_bytes: number,
+	total_bytes: number,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

@@ -9,7 +9,40 @@
 
 ## [Unreleased]
 
-（v0.4.2 开发中；条目随开发补充）
+（下一版本开发中）
+
+---
+
+## [0.4.2] - 2026-12-15
+
+### 新增
+
+- **storages 分流向导（GAP-026 H1）**：复用官方 `DSH_HOME` 时在路径设置读取 `~/.dsh/cordis.patch.yml`，只维护 `# dsh-multiver:storages-split:begin/end` 标记段，展示行级 diff；写入前备份到 `<数据根>/backup/cordis-patch-<时间戳>.yml`，临时文件原子替换；无变化幂等不写盘；支持回滚（先快照当前补丁，再逐字节还原；原先不存在则删除补丁）。已有手工分流补丁（`id: storage-json` + `DSH_MULTIVER_VERSION`，无标记段）时不重复追加也不接管，未分流提示同样不误报；不支持的 0.1.x 已安装版本会提示改用数据隔离。
+- **未分流一次性提示（GAP-026 H3）**：复用官方 home、已启动 ≥2 个不同版本且补丁无标记时，主界面顶部显示非阻塞提示条；「去开启分流」直接打开 H1 向导；仅「不再提示」写 `state/official-home-guard.json`，仅展示不写文件、不阻塞启动。
+- **可操作健康检查（GAP-027 H2）**：共享 home 体检从只读报告升级为清单项（标题 / 分类 / 原因 / 风险 / 建议 / 动作）。检测并处理：未分流、web `node_modules` 悬空/非链接（重建链接）、desktop 有而 web 没有的插件（跳转增量导入）、旧布局 `EBWebView` / 孤立 webview（移入 trash）、闲置共享 home（移入 trash）、回收站体积（清空）、`@local/*` 等失效本地包（只列指引）、不兼容当前 dsh 的 bundle（包名/版本/要求范围，升级或禁用指引，不自动卸载）、SenseVoice 大模型。破坏性动作全部二次确认并优先移入 `trash/` 或 `backup/`。
+- **插件导入持续同步（GAP-028 H4 / P3）**：预览与结果统一分类为新增 / 变更（依赖版本或 bundles 不一致）/ 已一致 / 桌面独有（跳过）；重复导入幂等，无变化时不重写 `package.json`、不重建连接、不覆盖回滚状态；导入后校验 `node_modules` 可解析性，不可解析项列「需重装」；完成后提示「重启 dsh 或重新打开内嵌窗口后生效」，撤销入口保留。
+- **数据可观测轻量版（GAP-029 H6）**：实例管理面板与健康检查新增按需「会话与占用」扫描：各 home 的会话数、最近会话时间（只读 `sessions/` 目录元数据，不解析消息）与占用归因（versions / homes / store / webview / 共享 home / trash）；进程内 60 秒缓存，不常驻扫描。
+- **I1 pnpm hoisted 修复（GAP-030）**：`pnpm_common_args()` 显式传 `--config.node-linker=hoisted`（保留 `.npmrc` 兼容旧 pnpm），单测锁定；不重装旧版本。
+- **I2 安装日志 / 阶段耗时 / staging（GAP-031）**：每次安装写入 `<数据根>/logs/install-<版本>-<时间戳>-<pid>.log`（pnpm 原始输出、阶段起止耗时、退出码、总耗时；每版本保留最近 8 份），失败提示附日志路径；实际安装改在 `versions/.staging-*`，成功后原子 rename；`list()` / `exists()` 忽略点开头 staging；启动维护与手动清理回收超过 24 小时 staging。
+- **I3 高磁盘 IO 归因与 SenseVoice 检测（GAP-032）**：安装写入阶段提示高 IO、勿关闭程序与杀软排除建议（`versions/`、`store/`、`home/speech-to-text/`）；健康检查识别启用 voice-input 且 >100MB 的 SenseVoice 模型，说明每次启动完整 SHA-256 校验；用户确认后可移入 `<数据根>/backup/sensevoice/...` 并保留原路径与恢复入口，不自动删除。
+- **I4 安装预期管理（GAP-033）**：安装进度区显示当前阶段已用时；解析/下载阶段 60 秒无明显进展显示非阻塞镜像选择（记住选择，下次安装/重试生效，不中断当前 pnpm）；写入阶段固定高 IO 提示，30 秒无新进展追加关闭同步盘/杀软/其它安装器建议；完成后显示首次启动可能较慢提示与可选「预热启动一次」按钮（仅用户点击才启动 dsh，默认不自动拉起）。
+- **发布与工程**：`package.json` 增加 `packageManager: pnpm@11.17.0`，CI / release workflow 固定 pnpm 11.17.0；E2E 为 i18n 补 zh-TW 切换用例；新增健康检查、SenseVoice、分流向导、插件分类/幂等、观测缓存等单测与 UI E2E。
+
+### 修复
+
+- **D24**：删除无调用方的 `list_running_versions` 命令及 bindings / API 包装（`check-commands` 通过）。
+- **D23**：运行期读取 `isolated_versions` 的位置（插件 home_kind、GUI/CLI 版本列表、doctor、备份导出/导入）全部改从 `version_instances` 推导；字段保留为只写降级镜像；字段删除与 `config` schema 升版仍延后到 v0.5.0。
+- **P2 启动边界**：WebView2 缺失时普通启动与 `--safe-mode` 共用「原生提示一次后干净退出」策略并清除失败计数；安全模式窗口自身创建失败时重置启动失败计数，避免下次再次自动进入同样起不来的安全模式；补主窗口创建失败与 app_ready 后被强杀两类 `startup.json` 计数测试、只读目录 / ACL 拒绝映射测试、便携模式 `root == exe 目录` 的初始化/重置边界测试。
+
+### 文档
+
+- 五语使用手册新增「v0.4.2 新增：官方 home 可靠性、安装预期与磁盘 IO」；README 五语补 v0.4.2 能力亮点。
+- `docs/问题日志查看指南.md` 补安装日志、resmon 磁盘进程排查（node.exe / MsMpEng.exe / msedgewebview2.exe）、SenseVoice 校验、不兼容插件与旧版本 / store prune 指引。
+- 交互设计约定新增 §2.16（H1 / H2 / H3 / I2-I4 交互）；开发缺口 GAP-026 ~ GAP-033 标为已修复，内嵌窗口网页翻译 P4 spike 结论写入长期 Backlog（不做）；技术债 D23 / D24 收口。
+
+### 明确不做
+
+- 不自动改写 `~/.dsh/cordis.patch.yml`、不自动卸载/禁用不兼容插件、不自动删除或移动用户模型、不自动中断安装换源、不默认预热启动 dsh；网页翻译不做（P4 spike 未通过标准）。
 
 ---
 

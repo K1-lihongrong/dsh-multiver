@@ -13,9 +13,14 @@ const PREVIEW = {
     { name: "dsh-a", spec: "^1.0.0", kind: "both", desktop_only: false, local_link: false },
     { name: "dsh-local", spec: "link:E:/local/b", kind: "both", desktop_only: false, local_link: true },
   ],
+  change: [
+    { name: "dsh-b", spec: "^2.0.0", kind: "both", desktop_only: false, local_link: false, current_spec: "^1.0.0", reason: "依赖版本不同" },
+  ],
   already_present: ["dsh-c"],
   skipped_desktop_only: ["@deepseek-ai/dsh-experimental-x"],
   local_links: ["dsh-local"],
+  needs_reinstall: ["dsh-b"],
+  will_change: true,
   node_modules_action: "junction",
   node_modules_from: "C:/Users/u/.dsh/profiles/desktop/node_modules",
   warnings: [],
@@ -45,7 +50,7 @@ test("插件导入预览、选项刷新与确认执行", async ({ page }) => {
       plugin_import_preview:
         "(args) => { window.__recordPreview(args); return Promise.resolve(" + JSON.stringify(PREVIEW) + "); }",
       plugin_import_apply:
-        "(args) => { window.__recordApply(args); return Promise.resolve({ applied: ['dsh-a','dsh-local'], backup: 'E:/data/home/backup/plugin-import-x/web-package.json', node_modules: 'linked', warnings: [] }); }",
+        "(args) => { window.__recordApply(args); return Promise.resolve({ applied: ['dsh-a','dsh-local','dsh-b'], added: ['dsh-a','dsh-local'], changed_plugins: ['dsh-b'], already_consistent: ['dsh-c'], skipped_desktop_only: ['@deepseek-ai/dsh-experimental-x'], needs_reinstall: ['dsh-b'], changed: true, backup: 'E:/data/home/backup/plugin-import-x/web-package.json', node_modules: 'linked', warnings: [] }); }",
       plugin_import_rollback:
         "(args) => { window.__recordApply(args); return Promise.resolve('已回滚上一次插件导入'); }",
       "plugin:dialog|message": "Yes",
@@ -62,6 +67,9 @@ test("插件导入预览、选项刷新与确认执行", async ({ page }) => {
   await expect(preview).toContainText("dsh-local");
   await expect(preview).toContainText("(link)");
   await expect(preview).toContainText("桌面专属包");
+  await expect(preview).toContainText("将更新 1 个已有插件");
+  await expect(preview).toContainText("^1.0.0 → ^2.0.0");
+  await expect(preview).toContainText("需重装");
   await expect(preview).toContainText("node_modules");
   await expect(preview).toContainText("C:/Users/u/.dsh/profiles/desktop/node_modules");
   expect(previewCalls.length).toBe(1);
@@ -73,4 +81,8 @@ test("插件导入预览、选项刷新与确认执行", async ({ page }) => {
   await expect.poll(() => applyCalls.length).toBe(1);
   expect(applyCalls[0]).toEqual({ includeDesktopOnly: true, includeBridge: true });
   await expect(page.locator(".panel").filter({ hasText: "导入预览" })).toHaveCount(0);
+  // 导入完成后显示分类结果与「重启 dsh / 重新打开内嵌窗口后生效」提示
+  const restart = page.locator(".plugin-import-restart");
+  await expect(restart).toContainText("请重启 dsh 或重新打开内嵌窗口后生效");
+  await expect(restart.locator("..")).toContainText("新增 2 · 变更 1 · 已一致 1 · 跳过桌面独有 1");
 });

@@ -137,13 +137,18 @@ pub fn probe_writable(dir: &Path) -> Result<(), String> {
     let _ = std::fs::remove_file(&probe);
     let _ = std::fs::remove_file(&renamed);
 
-    result.map_err(|e| match e.kind() {
+    result.map_err(|e| map_probe_error(e.kind(), &e.to_string()))
+}
+
+/// 把探测阶段的 IO 错误映射为用户可读原因（纯函数，便于单测各平台分支）。
+pub fn map_probe_error(kind: std::io::ErrorKind, raw: &str) -> String {
+    match kind {
         std::io::ErrorKind::PermissionDenied => {
             "拒绝写入（目录只读、被沙箱 ACL 限制，或位于需要管理员权限的位置）".to_string()
         }
         std::io::ErrorKind::AlreadyExists => "临时探测文件已存在（目录状态异常）".to_string(),
-        _ => format!("写入测试失败：{e}"),
-    })
+        _ => format!("写入测试失败：{raw}"),
+    }
 }
 
 /// 拼装原生提示文案（中英双语；`zh_first` 决定顺序）。
@@ -412,5 +417,54 @@ mod tests {
             "英文优先时英文应在中文前"
         );
         assert!(en.contains(&log.display().to_string()));
+    }
+    #[test]
+    fn probe_error_mapping_keeps_readonly_acl_branch() {
+        let msg = map_probe_error(std::io::ErrorKind::PermissionDenied, "denied");
+        assert!(msg.contains("只读") && msg.contains("ACL"), "{msg}");
+        let msg2 = map_probe_error(std::io::ErrorKind::AlreadyExists, "exists");
+        assert!(msg2.contains("已存在"), "{msg2}");
+        let msg3 = map_probe_error(std::io::ErrorKind::Other, "boom");
+        assert!(msg3.contains("boom"), "{msg3}");
+    }
+
+    /// 目录只读时探测必须失败并给出提示，不得误判为可写；普通可写目录仍通过。
+    #[test]
+    fn probe_rejects_readonly_directory() {
+        let dir = temp_dir("readonly");
+        assert!(probe_writable(&dir).is_ok());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let old = std::fs::metadata(&dir).unwrap().permissions();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let err = probe_writable(&dir).unwrap_err();
+            assert!(err.contains("只读") || err.contains("拒绝写入"), "{err}");
+            std::fs::set_permissions(&dir, old).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            // 给临时目录加拒绝写入 ACL；icacls 失败（权限不足）时跳过，避免环境依赖。
+            let deny = std::process::Command::new("icacls")
+                .arg(&dir)
+                .arg("/deny")
+                .arg("Everyone:(OI)(CI)(W)")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if deny {
+                let err = probe_writable(&dir).unwrap_err();
+                assert!(
+                    err.contains("只读") || err.contains("ACL") || err.contains("拒绝写入"),
+                    "{err}"
+                );
+                let _ = std::process::Command::new("icacls")
+                    .arg(&dir)
+                    .arg("/remove:d")
+                    .arg("Everyone")
+                    .output();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

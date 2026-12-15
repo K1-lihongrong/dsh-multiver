@@ -3,6 +3,23 @@
 // 非 Windows 平台上必须门控，否则 Linux 编译报 unused import。
 #[cfg(windows)]
 use super::download_to;
+/// WebView2 缺失时的启动决策。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebView2StartupAction {
+    /// 运行时可用：继续初始化 GUI。
+    Continue,
+    /// 弹一次原生提示后干净退出；不进入/递归进入安全模式。
+    PromptOnceAndExit,
+}
+
+/// 纯决策函数：普通启动与 `--safe-mode` 走同一条规则（缺失时提示一次并退出）。
+pub fn missing_startup_action(installed: bool, _safe_mode: bool) -> WebView2StartupAction {
+    if installed {
+        WebView2StartupAction::Continue
+    } else {
+        WebView2StartupAction::PromptOnceAndExit
+    }
+}
 /// 检测系统是否安装了 WebView2 Runtime（Windows 专用）。
 ///
 /// 读注册表 `HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-...}`
@@ -144,6 +161,36 @@ fn open_webview2_download_page() {
             std::ptr::null(),
             std::ptr::null(),
             SW_SHOWNORMAL,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_runtime_continues() {
+        assert_eq!(
+            missing_startup_action(true, false),
+            WebView2StartupAction::Continue
+        );
+        assert_eq!(
+            missing_startup_action(true, true),
+            WebView2StartupAction::Continue
+        );
+    }
+
+    /// 缺失时普通启动与 --safe-mode 都只提示一次并退出，绝不继续或递归进入安全模式。
+    #[test]
+    fn missing_runtime_prompts_once_and_exits_for_both_paths() {
+        assert_eq!(
+            missing_startup_action(false, false),
+            WebView2StartupAction::PromptOnceAndExit
+        );
+        assert_eq!(
+            missing_startup_action(false, true),
+            WebView2StartupAction::PromptOnceAndExit
         );
     }
 }

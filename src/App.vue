@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { getState, listInstalled, setDefault, openUrl as openUrlApi, checkUpdate as checkUpdateApi, performUpdate, exitApp, openDir as openDirApi, logFrontend, takeOpenSettings, dismissRuntimePrompt } from "./api/app.js";
+import { officialHomeGuard, dismissOfficialHomeGuard } from "./api/settings.js";
 import { listen } from "@tauri-apps/api/event";
 import EnvCheck from "./components/EnvCheck.vue";
 import { useToast } from "./composables/useToast.js";
@@ -21,6 +22,9 @@ const props = defineProps({
 
 const state = ref(null);
 const installed = ref([]);
+const pathSettingsRef = ref(null);
+// v0.4.2 H3：复用官方 home 未分流提示（只读状态；不点按钮不写文件）
+const officialGuard = ref(null);
 // 更新提醒（C1）：查到有新版则显示横幅；可关闭（本次会话内不再提示）
 const updateInfo = ref(null);
 const updateDismissed = ref(false);
@@ -94,14 +98,39 @@ const runtimeDismissed = ref(false);   // 本次会话内已忽略
 const guideOpen = ref(false);          // 「去官网安装」综合说明对话框
 
 async function refresh() {
-  // 两个 invoke 相互独立 → 并行，省一次往返
-  const [s, inst] = await Promise.all([
+  // 三个 invoke 相互独立 → 并行，省往返；guard 失败不影响主流程（兼容旧后端/测试 mock）
+  const [s, inst, guard] = await Promise.all([
     getState(),
     listInstalled(),
+    officialHomeGuard().catch(() => null),
   ]);
   state.value = s;
   installed.value = inst;
+  officialGuard.value = guard;
 }
+
+/// H3：去开启分流 → 滚到路径设置并打开 H1 向导
+function goToStoragesSplit() {
+  goToRootSettings();
+  requestAnimationFrame(() => pathSettingsRef.value?.openStoragesSplit());
+}
+
+/// 健康检查的「打开增量导入」→ 滚到路径设置并打开插件导入预览
+function openPluginImportFromHealth() {
+  goToRootSettings();
+  requestAnimationFrame(() => pathSettingsRef.value?.openPluginImport());
+}
+
+async function dismissOfficialGuard() {
+  try {
+    await dismissOfficialHomeGuard();
+    if (officialGuard.value) officialGuard.value = { ...officialGuard.value, show: false };
+  } catch (e) {
+    notify("" + e);
+  }
+}
+const onOpenStoragesSplitEvent = () => goToStoragesSplit();
+const onOpenPluginImportEvent = () => openPluginImportFromHealth();
 
 /// M3b：窗口获得焦点或从隐藏变可见时刷新一次，带 300ms 去抖。
 ///
@@ -218,6 +247,10 @@ onMounted(async () => {
     if (p.section) scrollToSection(p.section);
   }).then((u) => { unlistenOpenSettings = u; }).catch(() => {});
 
+  // H2 健康检查动作 → 跨组件导航到路径设置（不把事件逐层转发）
+  window.addEventListener("dsh-multiver-open-storages-split", onOpenStoragesSplitEvent);
+  window.addEventListener("dsh-multiver-open-plugin-import", onOpenPluginImportEvent);
+
   // M3b：窗口焦点 / 可见性变化时刷新（去抖 300ms）
   window.addEventListener("focus", scheduleFocusRefresh);
   document.addEventListener("visibilitychange", onAppVisibility);
@@ -314,6 +347,7 @@ onUnmounted(() => {
     :updating="updating"
     :runtime-needs="runtimeNeeds"
     :runtime-dismissed="runtimeDismissed"
+    :official-guard="officialGuard"
     @go-root-settings="goToRootSettings"
     @retry-check="updateError = ''; checkUpdate()"
     @dismiss-update-error="updateError = ''"
@@ -323,6 +357,8 @@ onUnmounted(() => {
     @prepare-runtime="prepareRuntimeFromBanner"
     @open-guide="openGuide"
     @dismiss-runtime="dismissRuntime"
+    @go-storages-split="goToStoragesSplit"
+    @dismiss-official-guard="dismissOfficialGuard"
   />
 
   <EnvCheck ref="envCheckRef" @open-url="openUrl" @error="notify" @guide="openGuide" @runtime-status="onRuntimeStatus" />
@@ -344,6 +380,7 @@ onUnmounted(() => {
   />
 
   <PathSettings
+    ref="pathSettingsRef"
     id="path-settings"
     :state="state"
     :default-version="state && state.default_version"

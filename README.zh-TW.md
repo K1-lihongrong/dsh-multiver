@@ -59,6 +59,9 @@ dsh-multiver 是 DeepSeek Harness 的輕量、可攜版本管理器。它可安�
   操作（`install` / `uninstall` / `set-default` / `isolate` / `clean`）、
   維運（`doctor` / `maintenance` / `export` / `import` / `run` / `set-root`）與執行個體（`instance`）等 24 個命令，
   支援 `--json`（機讀）、`--dry-run`（預覽）；不啟動介面即可完成全部操作，方便腳本化
+- 🧭 **storages 分流精靈（v0.4.2+）**：複用官方 `~/.dsh` 時按版本分流 storages——diff 預覽 → 自動備份 → 原子寫入 → 一鍵復原；多版本共用但未分流時給出一次性非阻塞提示
+- 🩺 **可操作健檢（v0.4.2+）**：健檢從唯讀升級為「原因 / 風險 / 建議 / 動作」，支援重建 web 連結、增量外掛匯入、回收舊佈局快取與閒置 home、不相容 bundle 指引、SenseVoice 大模型可逆備份
+- ⚡ **安裝鏈路修復（v0.4.2+）**：顯式 `node-linker=hoisted`、安裝日誌與階段耗時落盤、staging 原子落盤；進度區顯示階段已用時、慢源鏡像提示與寫入期高 IO 提醒，完成頁可選預熱啟動
 - 🛟 **安全模式（v0.4.1+）**：主介面起不來時用 `dsh-multiver.exe --safe-mode` 開啟獨立救援視窗，可診斷、匯出已脫敏診斷包、重設設定 / WebView2 快取、初始化工作環境；破壞性動作先移入 `trash/`，不會自動刪資料、改 ACL 或刪 exe。詳見[使用手冊 · 安全模式](docs/使用手册.zh-TW.md#s101)。
 
 ## 截圖
