@@ -256,19 +256,26 @@ mod tests {
         p
     }
 
+    /// Linux 多线程测试里另一个线程 fork 时可能短暂继承刚写脚本的写 fd，
+    /// 导致 exec 偶发 `Text file busy`（ETXTBSY）。仅测试辅助：短暂重试。
+    fn run_plugin_retry(bin: &Path, dir: &Path, args: &[&str], timeout: Duration) -> RunResult {
+        for attempt in 0..5 {
+            let res = run_dsh_plugin(bin, None, dir, "web", args, timeout, |_| {});
+            #[cfg(unix)]
+            if res.output.contains("Text file busy") && attempt < 4 {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            return res;
+        }
+        unreachable!("run_plugin_retry 至少执行一次")
+    }
+
     #[test]
     fn run_dsh_plugin_captures_output_and_status() {
         let dir = unique_dir("ok");
         let bin = write_script(&dir, "echo hello");
-        let res = run_dsh_plugin(
-            &bin,
-            None,
-            &dir,
-            "web",
-            &["list"],
-            Duration::from_secs(10),
-            |_| {},
-        );
+        let res = run_plugin_retry(&bin, &dir, &["list"], Duration::from_secs(10));
         assert!(!res.timed_out, "不应超时：{}", res.output);
         assert!(res.ok, "应成功：{}", res.output);
         assert!(res.output.contains("hello"), "应捕获输出：{}", res.output);
@@ -282,15 +289,7 @@ mod tests {
         let bin = write_script(&dir, "exit /b 3");
         #[cfg(unix)]
         let bin = write_script(&dir, "exit 3");
-        let res = run_dsh_plugin(
-            &bin,
-            None,
-            &dir,
-            "web",
-            &["list"],
-            Duration::from_secs(10),
-            |_| {},
-        );
+        let res = run_plugin_retry(&bin, &dir, &["list"], Duration::from_secs(10));
         assert!(!res.ok, "非零退出应判失败");
         assert!(!res.timed_out, "不应超时");
         let _ = std::fs::remove_dir_all(&dir);
@@ -303,15 +302,7 @@ mod tests {
         let bin = write_script(&dir, "ping -n 4 127.0.0.1 >nul");
         #[cfg(unix)]
         let bin = write_script(&dir, "sleep 3");
-        let res = run_dsh_plugin(
-            &bin,
-            None,
-            &dir,
-            "web",
-            &["list"],
-            Duration::from_millis(300),
-            |_| {},
-        );
+        let res = run_plugin_retry(&bin, &dir, &["list"], Duration::from_millis(300));
         assert!(res.timed_out, "应判定超时：{}", res.output);
         assert!(!res.ok, "超时不应算成功");
         let _ = std::fs::remove_dir_all(&dir);
