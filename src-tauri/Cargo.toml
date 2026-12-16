@@ -1,6 +1,6 @@
 [package]
 name = "dsh-multiver"
-version = "0.4.3"
+version = "0.4.4"
 default-run = "dsh-multiver"
 description = "Lightweight portable version manager for DeepSeek Harness"
 authors = ["K1-lihongrong"]

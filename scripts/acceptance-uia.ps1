@@ -11,7 +11,7 @@
 param(
     [string]$ExePath = 'E:\.LLM-AGENTS\deepseek-harness\dsh-multiver.exe',
     [string]$WorkingDirectory = 'E:\.LLM-AGENTS\deepseek-harness',
-    [string]$ExpectedVersion = '0.4.3',
+    [string]$ExpectedVersion = '0.4.4',
     [string]$LaunchVersion = '0.2.2-rc.1',
     [string]$OutputDir = '',
     [int]$StartupTimeoutSec = 30,
