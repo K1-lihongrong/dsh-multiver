@@ -177,15 +177,22 @@ jobs:
       - name: Prepare bundled Linux runtime (Node 22 + pnpm)
         run: bash scripts/prepare-linux-runtime.sh
 
-      - name: Build AppImage
-        run: pnpm tauri build --bundles appimage
+      - name: Build AppImage (embedded update info + .zsync)
+        run: bash scripts/build-appimage.sh
 
-      # 离线自检：AppImage 解包运行 CLI version，确认内置运行时已解压到 XDG 数据根。
+      # 离线自检：AppImage 解包运行 CLI version，确认内置运行时与 update info / .zsync。
       - name: Smoke test AppImage with bundled runtime
         run: |
           set -euo pipefail
           APP=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -print -quit)
           test -n "$APP"
+          test -s "${APP}.zsync"
+          UPDATE_INFO='gh-releases-zsync|K1-lihongrong|dsh-multiver|latest|dsh-multiver_*_amd64.AppImage.zsync'
+          if command -v readelf >/dev/null 2>&1; then
+            readelf -p .upd_info "$APP" | grep -F "$UPDATE_INFO"
+          else
+            strings "$APP" | grep -F "$UPDATE_INFO"
+          fi
           export XDG_DATA_HOME="$RUNNER_TEMP/appimage-home"
           export APPIMAGE_EXTRACT_AND_RUN=1
           xvfb-run -a "$APP" version
@@ -198,7 +205,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dsh-multiver-linux
-          path: src-tauri/target/release/bundle/appimage/*.AppImage
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/*.zsync
 
   # ── npm 发布：OIDC trusted publishing（默认关闭）──
   #
@@ -291,10 +300,10 @@ jobs:
         run: |
           set -euo pipefail
           {
-            # Windows exe / Linux AppImage / 插件 tarball 统一生成校验和
+            # Windows exe / Linux AppImage / .zsync / 插件 tarball 统一生成校验和
             while IFS= read -r -d '' f; do
               (cd "$(dirname "$f")" && sha256sum "$(basename "$f")")
-            done < <(find . -type f \( -name 'dsh-multiver.exe' -o -name '*.AppImage' -o -name '*.tgz' \) -print0)
+            done < <(find . -type f \( -name 'dsh-multiver.exe' -o -name '*.AppImage' -o -name '*.zsync' -o -name '*.tgz' \) -print0)
           } > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -306,6 +315,7 @@ jobs:
           files: |
             release-assets/dsh-multiver.exe
             release-assets/**/*.AppImage
+            release-assets/**/*.zsync
             # download-artifact 会保留 upload-artifact 的相对目录（dsh-plugin/*.tgz）
             release-assets/**/*.tgz
             release-assets/SHA256SUMS.txt

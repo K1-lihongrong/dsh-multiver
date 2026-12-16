@@ -34,6 +34,17 @@ run_xvfb() {
   fi
 }
 
+UPDATE_INFO="gh-releases-zsync|K1-lihongrong|dsh-multiver|latest|dsh-multiver_*_amd64.AppImage.zsync"
+ZSYNC="${APP}.zsync"
+echo "[0/3] update info + .zsync"
+if command -v readelf >/dev/null 2>&1; then
+  readelf -p .upd_info "$APP" 2>/dev/null | grep -Fq "$UPDATE_INFO" || { echo "AppImage 缺少预期 update info（.upd_info）" >&2; exit 1; }
+else
+  strings "$APP" 2>/dev/null | grep -Fq "$UPDATE_INFO" || { echo "AppImage 缺少预期 update info" >&2; exit 1; }
+fi
+test -s "$ZSYNC" || { echo "缺少 .zsync 文件（应与 AppImage 同目录）：$ZSYNC" >&2; exit 1; }
+echo "update info OK; zsync OK ($(wc -c < "$ZSYNC") bytes)"
+
 echo "[1/3] CLI version + bundled runtime extraction (XDG_DATA_HOME=$XDG_DATA_HOME)"
 VERSION_OUT="$(run_xvfb "$APP" version 2>&1)"
 echo "$VERSION_OUT"
