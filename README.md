@@ -73,6 +73,7 @@
 - ⚡ **安装链路修复（v0.4.2+）**：显式 `node-linker=hoisted`、安装日志与阶段耗时落盘、staging 原子落盘（不再误判半成品）；进度区显示阶段已用时、慢源镜像提示与写入期高 IO 提醒，完成页可选预热启动
 - 🐧 **Linux AppImage 恢复发布（v0.4.3+）**：Ubuntu 22.04 构建的 `dsh-multiver_<版本>_amd64.AppImage`，内置 Node 22 + pnpm；数据根/配置统一写入 XDG 用户目录，可离线、只读挂载启动；Windows 便携 exe 仍保持 ≤ 12 MB
 - 🛠️ **可靠性收尾（v0.4.3+）**：pnpm 安装加 `--ignore-workspace` 避免 workspace 误判；已有手工分流补丁可备份后纳管，旧 `~/.dsh/storages` 非空时提示并可备份；终端 `dsh` 启动计入未分流提示；占用标注逻辑大小并补备份/官方 home 归因；安装日志可复制/打开，预热按钮增加 10s 冷却
+- 🔄 **AppImage 更新元数据（v0.4.4+）**：Linux AppImage 内嵌 GitHub Releases zsync 更新信息，并在 Release 旁发布 `.zsync`；可用 AppImageUpdate 等工具检查/增量更新；`SHA256SUMS.txt` 同时覆盖 `.zsync`。
 - 🛟 **安全模式（v0.4.1+）**：主界面起不来时用 `dsh-multiver.exe --safe-mode` 打开独立救援窗口，可诊断、导出脱敏诊断包、重置配置 / WebView2 缓存、初始化工作环境；破坏性动作先移入 `trash/`，不会自动删数据、改 ACL 或删 exe。详见[使用手册 · 安全模式](docs/使用手册.md#s101)。
 
 ## 截图
@@ -257,7 +258,7 @@ pnpm 10+ 默认**不执行**依赖的构建脚本，会导致 `ERR_PNPM_IGNORED_
 
 ## 开发
 
-> 📋 **后续版本路线图**见 [`docs/后续版本路线图.md`](docs/后续版本路线图.md) —— 当前版本（v0.4.3）的范围、人日、验收标准与工程守则。
+> 📋 **后续版本路线图**见 [`docs/后续版本路线图.md`](docs/后续版本路线图.md) —— 当前版本（v0.4.4）的范围、人日、验收标准与工程守则。
 
 ```bash
 # 安装依赖

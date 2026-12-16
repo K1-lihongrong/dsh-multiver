@@ -64,6 +64,7 @@ dsh-multiver 是 DeepSeek Harness 的輕量、可攜版本管理器。它可安�
 - ⚡ **安裝鏈路修復（v0.4.2+）**：顯式 `node-linker=hoisted`、安裝日誌與階段耗時落盤、staging 原子落盤；進度區顯示階段已用時、慢源鏡像提示與寫入期高 IO 提醒，完成頁可選預熱啟動
 - 🐧 **Linux AppImage 回歸（v0.4.3+）**：Ubuntu 22.04 建置的 `dsh-multiver_<版本>_amd64.AppImage`，內建 Node 22 + pnpm；資料根/設定寫入 XDG 使用者目錄，可離線、唯讀掛載啟動；Windows 可攜 exe 仍 ≤ 12 MB
 - 🛠️ **可靠性收尾（v0.4.3+）**：pnpm 加 `--ignore-workspace`；既有手動分流補丁可備份後納管、舊 `~/.dsh/storages` 非空可備份；終端 `dsh` 啟動計入未分流提示；占用標示邏輯大小並補備份/官方 home 歸因；安裝日誌可複製/開啟，預熱按鈕 10s 冷卻
+- 🔄 **AppImage 更新中繼資料（v0.4.4+）**：Linux AppImage 內嵌 GitHub Releases zsync 更新資訊，並在 Release 旁發布 `.zsync`；可用 AppImageUpdate 等工具檢查/增量更新；`SHA256SUMS.txt` 同時涵蓋 `.zsync`。
 - 🛟 **安全模式（v0.4.1+）**：主介面起不來時用 `dsh-multiver.exe --safe-mode` 開啟獨立救援視窗，可診斷、匯出已脫敏診斷包、重設設定 / WebView2 快取、初始化工作環境；破壞性動作先移入 `trash/`，不會自動刪資料、改 ACL 或刪 exe。詳見[使用手冊 · 安全模式](docs/使用手册.zh-TW.md#s101)。
 
 ## 截圖
@@ -248,7 +249,7 @@ pnpm 10+ 預設**不執行**依賴的構建腳本，會導致 `ERR_PNPM_IGNORED_
 
 ## 開發
 
-> 📋 **後續版本路線圖**見 [`docs/后续版本路线图.md`](docs/后续版本路线图.md) —— 當前版本（v0.4.3）的範圍、人日、驗收標準與工程守則。
+> 📋 **後續版本路線圖**見 [`docs/后续版本路线图.md`](docs/后续版本路线图.md) —— 當前版本（v0.4.4）的範圍、人日、驗收標準與工程守則。
 
 ```bash
 # 安裝依賴

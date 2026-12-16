@@ -61,6 +61,7 @@ dsh-multiver is a lightweight, portable manager for DeepSeek Harness. It install
 - ⚡ **Install pipeline fixes (v0.4.2+)**: explicit `node-linker=hoisted`, on-disk install logs with stage timings, staging directory with atomic finalize (half-built installs are never listed); progress shows stage elapsed time, slow-registry hints and write-stage high-IO warnings, with an optional warm-up launch on completion
 - 🐧 **Linux AppImage restored (v0.4.3+)**: Ubuntu 22.04-built `dsh-multiver_<version>_amd64.AppImage` with bundled Node 22 + pnpm; data/config live in the XDG user directory, so it starts offline from a read-only mount; the Windows portable exe stays ≤ 12 MB
 - 🛠️ **Reliability polish (v0.4.3+)**: `--ignore-workspace` for pnpm installs; existing manual split patches can be adopted after backup; legacy `~/.dsh/storages` is detected and can be backed up; terminal `dsh` launches count toward the split notice; usage shows logical size plus backup/official-home attribution; install logs can be copied/opened and warm-up has a 10s cooldown
+- 🔄 **AppImage update metadata (v0.4.4+)**: Linux AppImage embeds GitHub Releases zsync update information and publishes `.zsync` next to the AppImage, so AppImageUpdate-compatible tools can check for and apply delta updates; `SHA256SUMS.txt` also covers `.zsync`.
 - 🛟 **Safe mode (v0.4.1+)**: If the main UI cannot start, run `dsh-multiver.exe --safe-mode` to open a standalone rescue window: diagnose, export a redacted diagnostics package, reset config / WebView2 data, or initialize the workspace. Destructive actions move data to `trash/` first and never delete data, change ACLs, or remove the exe automatically. See [User Manual · Safe Mode](docs/使用手册.en.md#s101).
 
 ## Screenshot
@@ -245,7 +246,7 @@ pnpm 10+ defaults to **not executing** build scripts for dependencies, which cau
 
 ## Development
 
-> 📋 **Roadmap for future versions** see [`docs/后续版本路线图.md`](docs/后续版本路线图.md) — scope, estimates, acceptance criteria, and engineering guidelines for the current cycle (v0.4.3).
+> 📋 **Roadmap for future versions** see [`docs/后续版本路线图.md`](docs/后续版本路线图.md) — scope, estimates, acceptance criteria, and engineering guidelines for the current cycle (v0.4.4).
 
 ```bash
 # Install dependencies

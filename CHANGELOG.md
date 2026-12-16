@@ -13,6 +13,20 @@
 
 ---
 
+## [0.4.4] - 2026-12-17
+
+### 新增
+
+- **AppImage 更新信息与 `.zsync`（GAP-034）**：Linux AppImage 内嵌 AppImageUpdate 兼容的更新信息 `gh-releases-zsync|K1-lihongrong|dsh-multiver|latest|dsh-multiver_*_amd64.AppImage.zsync`；Release 同时发布 `.zsync` 文件并纳入 `SHA256SUMS.txt`，支持 AppImageUpdate 等工具检查与二进制差分更新。
+- **AppImage 构建脚本**：新增 `scripts/build-appimage.sh` —— 默认通过 `LDAI_UPDATE_INFORMATION` 让 Tauri 的 linuxdeploy 插件直接写入 update info；若插件未接受则自动用缓存中的 `appimagetool -u` 后处理，并校验 `.upd_info` 与 `.zsync`。
+- **验收与发布链路**：`release.yml` 的 `build-linux` 改用构建脚本、离线 smoke 增加 `.zsync` 与 `.upd_info` 校验、Linux artifact 与 Release 资产纳入 `.zsync`；`scripts/acceptance-appimage.sh` 增加 update info / `.zsync` 校验。
+
+### 文档
+
+- 五语 README / 使用手册新增 v0.4.4 AppImage 更新与 AppImageUpdate 使用说明；开发缺口 GAP-034 标为已修复；v0.4.4 路线图同步。
+
+---
+
 ## [0.4.3] - 2026-12-16
 
 ### 新增
