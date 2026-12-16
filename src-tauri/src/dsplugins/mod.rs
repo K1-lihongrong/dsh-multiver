@@ -259,16 +259,22 @@ mod tests {
     /// Linux 多线程测试里另一个线程 fork 时可能短暂继承刚写脚本的写 fd，
     /// 导致 exec 偶发 `Text file busy`（ETXTBSY）。仅测试辅助：短暂重试。
     fn run_plugin_retry(bin: &Path, dir: &Path, args: &[&str], timeout: Duration) -> RunResult {
-        for attempt in 0..5 {
-            let res = run_dsh_plugin(bin, None, dir, "web", args, timeout, |_| {});
-            #[cfg(unix)]
-            if res.output.contains("Text file busy") && attempt < 4 {
-                std::thread::sleep(Duration::from_millis(50));
-                continue;
-            }
-            return res;
+        #[cfg(not(unix))]
+        {
+            run_dsh_plugin(bin, None, dir, "web", args, timeout, |_| {})
         }
-        unreachable!("run_plugin_retry 至少执行一次")
+        #[cfg(unix)]
+        {
+            for attempt in 0..5 {
+                let res = run_dsh_plugin(bin, None, dir, "web", args, timeout, |_| {});
+                if res.output.contains("Text file busy") && attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                return res;
+            }
+            unreachable!("run_plugin_retry 至少执行一次")
+        }
     }
 
     #[test]
